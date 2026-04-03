@@ -1,0 +1,223 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Teen Patti{% endblock %}</title>
+
+  <link rel="stylesheet" href="{% static 'css/output.css' %}">
+
+  <style>
+    /* -------- Sound UI -------- */
+    .sound-pill{
+      border:1px solid rgba(255,255,255,.15);
+      background: rgba(255,255,255,.08);
+    }
+    .sound-pill.is-on{
+      background: rgba(34,197,94,.15);
+      border-color: rgba(34,197,94,.35);
+    }
+    .sound-pill.is-off{
+      background: rgba(239,68,68,.10);
+      border-color: rgba(239,68,68,.30);
+    }
+
+    /* -------- Card Flip (usable on all pages) -------- */
+    .tp-card { width: 48px; height: 72px; perspective: 900px; }
+    .tp-card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform 650ms cubic-bezier(.2,.8,.2,1);
+    }
+    .tp-card.is-flipped .tp-card-inner { transform: rotateY(180deg); }
+    .tp-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .tp-front { transform: rotateY(180deg); } /* front starts hidden */
+
+    @media (prefers-reduced-motion: reduce) {
+      .tp-card-inner { transition: none; }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col text-slate-100 bg-slate-950">
+
+  <!-- Global colorful background -->
+  <div class="pointer-events-none fixed inset-0 -z-10">
+    <div class="absolute inset-0 bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950"></div>
+    <div class="absolute inset-0 opacity-40 blur-3xl"
+      style="background:
+        radial-gradient(circle at 15% 20%, #a855f7 0, transparent 45%),
+        radial-gradient(circle at 85% 10%, #22c55e 0, transparent 45%),
+        radial-gradient(circle at 70% 85%, #f59e0b 0, transparent 45%),
+        radial-gradient(circle at 30% 80%, #06b6d4 0, transparent 45%);">
+    </div>
+  </div>
+
+  <header class="navbar px-4 py-3 shadow-lg bg-black/30 backdrop-blur-xl border-b border-white/10">
+    <div class="flex-1">
+      <a href="{% url 'lobby' %}" class="btn btn-ghost normal-case text-xl">
+        ♠️♥️Teen Patti♦️♣️
+      </a>
+    </div>
+
+    <div class="flex-none items-center gap-2">
+      <!-- Sound toggle -->
+      <button id="soundToggle"
+        class="btn btn-sm sound-pill text-white hover:bg-white/15"
+        type="button"
+        title="Sound on/off">
+        🔇 Tap to enable sound
+      </button>
+
+      {% if request.user.is_authenticated %}
+        <span class="hidden sm:inline ml-2 mr-2 opacity-80">Hello, {{ request.user.username }}</span>
+        <a href="{% url 'lobby' %}" class="btn btn-sm btn-secondary">Lobby</a>
+        <a href="{% url 'logout' %}?next=/" class="btn btn-sm btn-outline">Logout</a>
+      {% else %}
+        <a href="{% url 'social:begin' 'auth0' %}" class="btn btn-sm btn-primary">
+          Login with Auth0
+        </a>
+      {% endif %}
+
+      <a href="https://en.wikipedia.org/wiki/Teen_patti#Ranking_of_hands" class="btn btn-sm btn-ghost">
+        Help
+      </a>
+    </div>
+  </header>
+
+  <main class="flex-1 p-6">
+    <div class="max-w-6xl mx-auto rounded-3xl bg-white/5 border border-white/10 shadow-2xl backdrop-blur-xl p-6">
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <!-- Sound engine (Tap-to-enable, Safari friendly) -->
+  <script>
+  (() => {
+    const KEY = "tp_sound_enabled"; // "1" on, "0" off
+    const btn = () => document.getElementById("soundToggle");
+
+    // ---- audio files ----
+    const clickSfx = new Audio("{% static 'sfx/click.mp3' %}");
+    const dealSfx  = new Audio("{% static 'sfx/deal.mp3' %}");
+    const winSfx   = new Audio("{% static 'sfx/win.mp3' %}");
+    const bgm      = new Audio("{% static 'sfx/bgm.mp3' %}");
+    bgm.loop = true;
+
+    clickSfx.volume = 0.35;
+    dealSfx.volume  = 0.45;
+    winSfx.volume   = 0.55;
+    bgm.volume      = 0.25;
+
+    // Try to start BGM muted (often allowed), then unmute on first tap.
+    bgm.muted = true;
+    bgm.play().catch(() => {});
+
+    let unlocked = false;
+
+    function enabled() {
+      return (localStorage.getItem(KEY) ?? "0") === "1";
+    }
+    function setEnabled(v) {
+      localStorage.setItem(KEY, v ? "1" : "0");
+      render();
+    }
+
+    function render() {
+      const b = btn();
+      if (!b) return;
+
+      b.classList.remove("is-on","is-off");
+      b.classList.add(enabled() ? "is-on" : "is-off");
+
+      if (!unlocked && !enabled()) {
+        b.textContent = "🔇 Tap to enable sound";
+        return;
+      }
+      b.textContent = enabled() ? "🔊 Sound: On" : "🔇 Sound: Off";
+    }
+
+    function safePlay(a) {
+      if (!enabled()) return;
+      a.currentTime = 0;
+      a.play().catch(() => {});
+    }
+
+    function unlockAudio() {
+      if (unlocked) return;
+      unlocked = true;
+
+      if (enabled()) {
+        bgm.muted = false;
+        bgm.play().catch(() => {});
+        safePlay(clickSfx);
+      }
+      render();
+    }
+
+    function firstGesture() {
+      unlockAudio();
+      window.removeEventListener("pointerdown", firstGesture);
+      window.removeEventListener("keydown", firstGesture);
+    }
+
+    window.addEventListener("pointerdown", firstGesture);
+    window.addEventListener("keydown", firstGesture);
+
+    document.addEventListener("DOMContentLoaded", () => {
+      render();
+
+      const b = btn();
+      if (b) {
+        b.addEventListener("click", () => {
+          unlockAudio();
+          const next = !enabled();
+          setEnabled(next);
+
+          if (next) {
+            bgm.muted = false;
+            bgm.play().catch(() => {});
+            safePlay(clickSfx);
+          } else {
+            bgm.pause();
+          }
+
+          // OPTIONAL: If you want the button to disappear after first enable:
+          // if (next) b.classList.add("hidden");
+        });
+      }
+
+      // Click sound for buttons/links
+      document.addEventListener("click", (e) => {
+        if (!unlocked || !enabled()) return;
+        const target = e.target.closest("button, a, [role='button']");
+        if (!target) return;
+        if (target.getAttribute("disabled") !== null) return;
+        if (target.id === "soundToggle") return;
+        safePlay(clickSfx);
+      });
+
+      // Page-based effects
+      if (unlocked && enabled() && document.body.dataset.sfxDeal === "1") {
+        setTimeout(() => safePlay(dealSfx), 120);
+      }
+      if (unlocked && enabled() && document.body.dataset.sfxWin === "1") {
+        setTimeout(() => safePlay(winSfx), 120);
+      }
+    });
+  })();
+  </script>
+
+</body>
+</html>

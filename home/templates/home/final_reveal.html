@@ -1,0 +1,271 @@
+{% extends "home/base.html" %}
+{% load static card_svg %}
+
+{% block title %}Final Results | Teen Patti{% endblock %}
+
+{% block content %}
+<script>
+  document.body.dataset.sfxDeal = "1";
+</script>
+
+<div class="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 text-slate-100">
+  <!-- Confetti canvas (only visible when we run JS) -->
+  <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-[9999] hidden"></canvas>
+
+  <!-- Neon casino glow -->
+  <div class="pointer-events-none fixed inset-0 opacity-40 blur-3xl"
+       style="background:
+        radial-gradient(circle at 15% 20%, #a855f7 0, transparent 45%),
+        radial-gradient(circle at 85% 10%, #22c55e 0, transparent 45%),
+        radial-gradient(circle at 70% 85%, #f59e0b 0, transparent 45%),
+        radial-gradient(circle at 30% 80%, #06b6d4 0, transparent 45%);">
+  </div>
+
+  <div class="relative max-w-6xl mx-auto px-6 py-10">
+    <!-- Title -->
+    <h1 class="text-4xl font-extrabold tracking-wide mb-8 text-center
+               bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400
+               text-transparent bg-clip-text">
+      🏁 Final Results
+    </h1>
+
+    <!-- Results List -->
+    <ul class="space-y-5">
+      {% for p in players %}
+      <li>
+        {% if p == winner %}
+        <!-- WINNER: extra glow + animated shimmer border -->
+        <div class="rounded-2xl p-[2px]
+                    bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-500
+                    shadow-[0_0_60px_rgba(245,158,11,0.55)]
+                    animate-[pulse_2s_ease-in-out_infinite]">
+          <div class="rounded-2xl bg-slate-950/55 border border-white/10 p-5
+                      shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]">
+            <div class="flex items-start gap-6">
+              <!-- Avatar + Name -->
+              <div class="flex flex-col items-center w-24 shrink-0">
+                <div class="w-12 h-12 rounded-full flex items-center justify-center text-2xl
+                            bg-gradient-to-br from-yellow-300/30 to-orange-500/20
+                            border border-yellow-300/40
+                            shadow-[0_0_25px_rgba(245,158,11,0.45)]">
+                  {% if p.is_bot %}🤖{% else %}🧑{% endif %}
+                </div>
+
+                <span class="mt-2 text-sm font-semibold text-center">
+                  {% if p.is_bot %}
+                    Bot {{ forloop.counter }}
+                  {% else %}
+                    {{ p.user.username }}
+                  {% endif %}
+                  <span class="text-yellow-300 font-bold">🏆 Winner</span>
+                </span>
+              </div>
+
+              <!-- Cards -->
+              <div class="flex gap-2 flex-wrap">
+                {% for c in p.card %}
+                  {% card_svg c 48 72 %}
+                {% endfor %}
+              </div>
+
+              <!-- Stats -->
+              <div class="ml-auto text-sm sm:text-base font-semibold text-right">
+                <div class="text-white/80">Score:</div>
+                <div class="text-lg text-amber-300">{{ p.score }}</div>
+
+                <div class="mt-2 text-white/80">Bet:</div>
+                <div class="text-lg">{{ p.bet_amount }}</div>
+
+                <div class="mt-2 text-white/80">Balance:</div>
+                <div class="text-lg">{{ p.balance }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% else %}
+        <!-- NORMAL: neon border hover + soft glow -->
+        <div class="rounded-2xl bg-white/5 border border-white/10 p-5
+                    hover:bg-white/10 transition
+                    hover:shadow-[0_0_35px_rgba(168,85,247,0.20)]
+                    hover:border-fuchsia-400/30">
+          <div class="flex items-start gap-6">
+            <!-- Avatar + Name -->
+            <div class="flex flex-col items-center w-24 shrink-0">
+              <div class="w-12 h-12 rounded-full flex items-center justify-center text-2xl
+                          bg-white/10 border border-white/15">
+                {% if p.is_bot %}🤖{% else %}🧑{% endif %}
+              </div>
+
+              <span class="mt-2 text-sm font-semibold text-center text-white/90">
+                {% if p.is_bot %}
+                  Bot {{ forloop.counter }}
+                {% else %}
+                  {{ p.user.username }}
+                {% endif %}
+              </span>
+            </div>
+
+            <!-- Cards -->
+            <div class="flex gap-2 flex-wrap">
+              {% for c in p.card %}
+                {% card_svg c 48 72 %}
+              {% endfor %}
+            </div>
+
+            <!-- Stats -->
+            <div class="ml-auto text-sm sm:text-base font-semibold text-right">
+              <div class="text-white/70">Score:</div>
+              <div class="text-lg">{{ p.score }}</div>
+
+              <div class="mt-2 text-white/70">Bet:</div>
+              <div class="text-lg">{{ p.bet_amount }}</div>
+
+              <div class="mt-2 text-white/70">Balance:</div>
+              <div class="text-lg">{{ p.balance }}</div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+
+    <!-- Winner line -->
+    <div class="mt-8 text-center">
+      <h3 class="inline-block px-5 py-3 rounded-xl bg-white/5 border border-white/10">
+        <span class="font-bold text-white/80">🏆 Winner:</span>
+        <span class="font-extrabold bg-gradient-to-r from-amber-300 via-pink-400 to-indigo-300 text-transparent bg-clip-text">
+          {% if winner.is_bot %}🤖 Bot
+          {% elif winner.user == request.user %}🧑 You
+          {% else %}{{ winner.user.email }}
+          {% endif %}
+        </span>
+      </h3>
+    </div>
+
+    <!-- Buttons -->
+    <div class="mt-10 flex flex-wrap gap-4 justify-center">
+      <a href="{% url 'start_game' room_code=room_code %}"
+         class="px-6 py-3 rounded-xl font-semibold shadow-lg
+                bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500
+                hover:scale-[1.05] transition">
+        🔁 Play Again
+      </a>
+
+      <a href="{% url 'reset_score' room_code=room_code %}"
+         class="px-6 py-3 rounded-xl font-semibold shadow-lg text-slate-900
+                bg-gradient-to-r from-amber-400 to-orange-500
+                hover:scale-[1.05] transition">
+        🧹 Reset Scores
+      </a>
+
+      <a href="{% url 'lobby' %}"
+         class="px-6 py-3 rounded-xl font-semibold
+                bg-white/10 border border-white/15
+                hover:bg-white/15 transition">
+        🏠 Back to Lobby
+      </a>
+    </div>
+
+  </div>
+</div>
+
+{% comment %}
+Confetti ONLY when the winner is the current user.
+{% endcomment %}
+{% if not winner.is_bot and winner.user == request.user %}
+<script>document.body.dataset.sfxWin = "1";</script>
+{% endif %}
+
+<script>
+(() => {
+  const canvas = document.getElementById("confetti-canvas");
+  if (!canvas) return;
+
+  const ctx = canvas.getContext("2d");
+  canvas.classList.remove("hidden");
+
+  const DPR = Math.max(1, window.devicePixelRatio || 1);
+  let W = 0, H = 0;
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  resize();
+  window.addEventListener("resize", resize);
+
+  // Confetti particles
+  const colors = ["#f59e0b", "#f97316", "#a855f7", "#22c55e", "#06b6d4", "#ec4899", "#60a5fa"];
+  const pieces = [];
+  const count = 160;
+
+  function rand(min, max) { return Math.random() * (max - min) + min; }
+
+  for (let i = 0; i < count; i++) {
+    pieces.push({
+      x: rand(0, W),
+      y: rand(-H, 0),
+      w: rand(6, 10),
+      h: rand(10, 18),
+      vx: rand(-2.2, 2.2),
+      vy: rand(2.2, 6.0),
+      r: rand(0, Math.PI * 2),
+      vr: rand(-0.15, 0.15),
+      color: colors[(Math.random() * colors.length) | 0],
+      alpha: rand(0.75, 1)
+    });
+  }
+
+  let start = performance.now();
+  const duration = 2600; // ms
+
+  function frame(t) {
+    const elapsed = t - start;
+    ctx.clearRect(0, 0, W, H);
+
+    // fade out near end
+    const fade = Math.max(0, 1 - (elapsed - duration * 0.6) / (duration * 0.4));
+
+    for (const p of pieces) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.r += p.vr;
+
+      // simple gravity + drift
+      p.vy += 0.02;
+      p.vx += Math.sin((p.y / 80)) * 0.004;
+
+      // wrap x
+      if (p.x < -20) p.x = W + 20;
+      if (p.x > W + 20) p.x = -20;
+
+      ctx.save();
+      ctx.globalAlpha = p.alpha * fade;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.r);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
+
+    if (elapsed < duration) {
+      requestAnimationFrame(frame);
+    } else {
+      // cleanup
+      canvas.classList.add("hidden");
+      ctx.clearRect(0, 0, W, H);
+      window.removeEventListener("resize", resize);
+    }
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+
+{% endblock %}

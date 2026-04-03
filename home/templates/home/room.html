@@ -1,0 +1,157 @@
+{% extends "home/base.html" %}
+{% load static card_svg %}
+{% block title %}Room {{ room_code }} | Teen Patti{% endblock %}
+
+{% block content %}
+<script>
+  document.body.dataset.sfxDeal = "1";
+</script>
+
+
+<!-- Casino Background -->
+<div class="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 text-white">
+  <div class="pointer-events-none fixed inset-0 opacity-40 blur-3xl"
+       style="background:
+        radial-gradient(circle at 15% 20%, #a855f7 0, transparent 45%),
+        radial-gradient(circle at 85% 10%, #22c55e 0, transparent 45%),
+        radial-gradient(circle at 70% 85%, #f59e0b 0, transparent 45%),
+        radial-gradient(circle at 30% 80%, #06b6d4 0, transparent 45%);">
+  </div>
+
+  <div class="relative max-w-6xl mx-auto px-6 py-10">
+
+    <!-- Room Header -->
+    <div class="flex justify-center mb-10">
+      <h1 class="text-4xl font-extrabold tracking-wide
+                 bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-500
+                 text-transparent bg-clip-text">
+        ♠️ Teen Patti – Room {{ room_code }} ♣️
+      </h1>
+    </div>
+
+    <!-- Poker Table -->
+    <div class="rounded-[2.5rem] bg-gradient-to-b from-emerald-900/30 to-slate-950/30
+                border border-emerald-400/20
+                shadow-[0_0_80px_rgba(16,185,129,0.2)]
+                p-8">
+
+      <!-- Players -->
+      <ul class="grid md:grid-cols-3 gap-6 mb-10">
+        {% for p in players %}
+          <li class="
+            {% if not p.has_played %}
+              border-2 border-amber-400 bg-amber-500/10
+              shadow-[0_0_35px_rgba(245,158,11,0.35)]
+            {% else %}
+              border border-white/10 bg-white/5
+            {% endif %}
+            rounded-2xl p-5 transition
+            animate-[pulseGlow_1.6s_ease-in-out_infinite]
+          ">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2 text-lg font-semibold">
+                <span class="text-2xl">
+                  {% if p.is_bot %}🤖{% elif p.user %}🧑{% else %}👤{% endif %}
+                </span>
+                {% if p.is_bot %}
+                  Bot {{ forloop.counter }}
+                {% elif p.user %}
+                  {{ p.user.username|default:p.user.email }}
+                {% else %}
+                  Guest
+                {% endif %}
+              </div>
+              <span class="text-sm text-yellow-400">💰 {{ p.balance }}</span>
+            </div>
+
+            <div class="text-sm opacity-80">
+              {% if p.has_played %}
+                ✅ Played
+              {% else %}
+                ⏳ Waiting
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+
+      <!-- Deck -->
+     <div class="flex justify-center mb-10">
+      <div class="relative w-24 h-32">
+        <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-700
+                border-2 border-white/20 shadow-[0_0_40px_rgba(59,130,246,0.55)] rotate-[-6deg]"></div>
+        <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-fuchsia-500 to-indigo-600
+                border-2 border-white/20 shadow-[0_0_40px_rgba(168,85,247,0.45)] rotate-[4deg]"></div>
+        <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-700
+                border-2 border-white/30 shadow-[0_0_50px_rgba(56,189,248,0.45)]"></div>
+
+        <div class="absolute inset-0 rounded-2xl overflow-hidden">
+          <div class="absolute -inset-10 bg-gradient-to-r from-transparent via-white/25 to-transparent
+                  rotate-12 animate-[shine_2.2s_linear_infinite]"></div>
+        </div>
+      </div>
+    </div>
+
+    <style>
+    @keyframes pulseGlow {
+      0%,100% { box-shadow: 0 0 35px rgba(245,158,11,0.35); transform: translateY(0); }
+      50% { box-shadow: 0 0 55px rgba(245,158,11,0.6); transform: translateY(-2px); }
+    }
+    </style>
+
+
+
+      <!-- Actions -->
+      <div class="max-w-sm mx-auto space-y-4">
+
+        {% if not waiting_for_more_players %}
+          {% if not current_player.has_played %}
+            <form method="post" action="/play/{{ room_code }}/">
+              {% csrf_token %}
+              <button type="submit"
+                class="w-full px-6 py-3 rounded-2xl font-bold
+                       bg-gradient-to-r from-fuchsia-500 to-indigo-500
+                       hover:from-fuchsia-400 hover:to-indigo-400
+                       shadow-[0_0_25px_rgba(168,85,247,0.45)]
+                       active:scale-95 transition">
+                🎴 Play My Card
+              </button>
+            </form>
+          {% else %}
+            <div class="text-center text-gray-300">
+              Waiting for others to play…
+            </div>
+          {% endif %}
+        {% else %}
+          <div class="text-center text-gray-300">
+            Waiting for players to join ({{ players|length }}/3)
+          </div>
+        {% endif %}
+
+        {% if player_count < 3 %}
+          <form method="post" action="/add-bot/{{ room_code }}/">
+            {% csrf_token %}
+            <button type="submit"
+              class="w-full px-6 py-3 rounded-2xl font-semibold
+                     bg-gradient-to-r from-emerald-400 to-teal-500
+                     hover:from-emerald-300 hover:to-teal-400
+                     shadow-[0_0_25px_rgba(34,197,94,0.45)]
+                     active:scale-95 transition">
+              ➕ Add Bot
+            </button>
+          </form>
+        {% endif %}
+
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  setInterval(() => {
+    location.reload();
+  }, 3000);
+</script>
+
+{% endblock %}
