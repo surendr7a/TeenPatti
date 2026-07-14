@@ -11,13 +11,19 @@ wheels/
   
 # Virtual environments
 .venv
+venv/
 
 # Environment variables
 .env
 .env.prod
+.env.save
+
+# Database
+db.sqlite3
 
 # Static files
 django/staticfiles
+staticfiles/
 
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints
