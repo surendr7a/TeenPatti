@@ -151,6 +151,14 @@
       window.location.href = "{% url 'final_reveal' room_code=room_code %}";
     }
   }, 1000);
+
+  // Real-time push: reload the instant another player bets, rather than
+  // waiting out the full countdown to notice.
+  (() => {
+    const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+    const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
+    socket.onmessage = () => location.reload();
+  })();
 </script>
 
 {% endblock %}

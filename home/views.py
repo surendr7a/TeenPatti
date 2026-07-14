@@ -1,6 +1,8 @@
 import urllib.parse
 import uuid
 
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth import logout as django_logout
 from django.contrib.auth.decorators import login_required
@@ -15,6 +17,17 @@ from .utils import deal_cards, evaluate_hand
 MIN_BET = 20
 STARTING_BALANCE = 200
 MAX_PLAYERS = 3
+
+
+def _notify_room(room_code, event="update"):
+    """Push a lightweight event to everyone connected to this room via
+    WebSocket (see home/consumers.py) so other players see changes without
+    polling."""
+    layer = get_channel_layer()
+    if layer is None:
+        return
+    async_to_sync(layer.group_send)(
+        f"room_{room_code}", {"type": "room.update", "event": event})
 
 
 def home(request):
@@ -77,6 +90,7 @@ def start_game(request, room_code):
             has_played=False,
             balance=_latest_balance(request.user, exclude_room=room),
         )
+        _notify_room(room.room_code, "player_joined")
 
     return redirect('room', room_code=room.room_code)
 
@@ -98,10 +112,12 @@ def room(request, room_code):
             balance=_latest_balance(request.user, exclude_room=room),
         )
         players = Player.objects.filter(room=room)
+        _notify_room(room.room_code, "player_joined")
 
     waiting_for_more_players = players.count() < MAX_PLAYERS
 
     if not room.game_started and not waiting_for_more_players:
+        dealt = False
         with transaction.atomic():
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             if not room_locked.game_started:
@@ -113,6 +129,9 @@ def room(request, room_code):
                 room_locked.game_started = True
                 room_locked.save(update_fields=["game_started"])
                 room.game_started = True
+                dealt = True
+        if dealt:
+            _notify_room(room.room_code, "game_started")
 
     if room.game_started and all(p.has_played for p in players):
         return redirect('reveal_game', room_code=room.room_code)
@@ -146,12 +165,14 @@ def play_card(request, room_code):
     if player and not player.has_played:
         player.has_played = True
         player.save(update_fields=["has_played"])
+        _notify_room(room_code, "player_played")
 
     for bot in players.filter(is_bot=True, has_played=False):
         bot.has_played = True
         bot.save(update_fields=["has_played"])
 
     if room.game_started and all(p.has_played for p in players):
+        _notify_room(room_code, "reveal")
         return redirect('reveal_game', room_code=room_code)
 
     return redirect('room', room_code=room_code)
@@ -188,6 +209,7 @@ def reset_score(request, room_code):
 
     room.game_started = False
     room.save(update_fields=["game_started"])
+    _notify_room(room_code, "reset")
 
     return redirect('start_game', room_code=room_code)
 
@@ -199,6 +221,7 @@ def add_bot(request, room_code):
     if Player.objects.filter(room=room).count() < MAX_PLAYERS:
         Player.objects.create(room=room, is_bot=True, card=[],
                               has_played=False)
+        _notify_room(room_code, "player_joined")
 
     return redirect('room', room_code=room_code)
 
@@ -233,6 +256,7 @@ def bet_phase(request, room_code):
                 player.has_bet = True
                 player.save(update_fields=["balance", "bet_amount",
                                            "has_bet"])
+                _notify_room(room_code, "bet_placed")
 
     with transaction.atomic():
         for bot in (Player.objects.select_for_update()
@@ -245,6 +269,7 @@ def bet_phase(request, room_code):
 
     players = Player.objects.filter(room=room)
     if players.exists() and all(p.has_bet for p in players):
+        _notify_room(room_code, "reveal")
         return redirect('final_reveal', room_code=room_code)
 
     return render(request, "home/reveal.html", {
@@ -293,6 +318,7 @@ def final_reveal(request, room_code):
                 room_locked.game_started = False
                 room_locked.save(update_fields=["game_started"])
                 room.game_started = False
+        _notify_room(room.room_code, "settled")
 
     return render(request, "home/final_reveal.html", {
         "players": players,

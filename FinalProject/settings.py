@@ -34,6 +34,8 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["*"])
 # Application definition
 
 INSTALLED_APPS = [
+    'daphne',  # must precede staticfiles to get the ASGI/WebSocket-capable runserver
+
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -85,6 +87,23 @@ REST_FRAMEWORK = {
 }
 
 WSGI_APPLICATION = 'FinalProject.wsgi.application'
+ASGI_APPLICATION = 'FinalProject.asgi.application'
+
+# Real-time room updates (see home/consumers.py). Uses Redis when REDIS_URL
+# is set (production); falls back to the in-process layer for local dev/CI
+# so nobody needs Redis running just to `manage.py test`.
+REDIS_URL = env.str("REDIS_URL", default="")
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            "CONFIG": {"hosts": [REDIS_URL]},
+        }
+    }
+else:
+    CHANNEL_LAYERS = {
+        "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+    }
 
 
 # Database
