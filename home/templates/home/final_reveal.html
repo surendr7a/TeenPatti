@@ -103,6 +103,9 @@
                   {{ p.user.username }}
                 {% endif %}
               </span>
+              {% if p.id in folded_ids %}
+                <span class="mt-1 px-2 py-0.5 text-xs rounded-full bg-red-500/15 text-red-300 border border-red-500/20">Folded</span>
+              {% endif %}
             </div>
 
             <!-- Cards -->

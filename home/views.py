@@ -11,6 +11,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from social_django.utils import psa
 
+from .game_logic import bot_decision, next_active_player_id, required_amount
 from .models import GameHistory, GameRoom, Player
 from .utils import deal_cards, evaluate_hand
 
@@ -87,7 +88,6 @@ def start_game(request, room_code):
             user=request.user,
             is_bot=False,
             card=[],
-            has_played=False,
             balance=_latest_balance(request.user, exclude_room=room),
         )
         _notify_room(room.room_code, "player_joined")
@@ -108,7 +108,6 @@ def room(request, room_code):
             user=request.user,
             is_bot=False,
             card=[],
-            has_played=False,
             balance=_latest_balance(request.user, exclude_room=room),
         )
         players = Player.objects.filter(room=room)
@@ -116,82 +115,219 @@ def room(request, room_code):
 
     waiting_for_more_players = players.count() < MAX_PLAYERS
 
-    if not room.game_started and not waiting_for_more_players:
+    if room.game_started:
+        return redirect('betting_round', room_code=room.room_code)
+
+    if not waiting_for_more_players:
         dealt = False
         with transaction.atomic():
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             if not room_locked.game_started:
                 hands = deal_cards(players.count())
-                for i, player in enumerate(players):
+                ordered_players = list(players.order_by('id'))
+                for i, player in enumerate(ordered_players):
                     player.card = hands[i]
-                    player.has_played = False
-                    player.save(update_fields=["card", "has_played"])
+                    player.has_seen = False
+                    player.is_folded = False
+                    player.bet_amount = 0
+                    player.save(update_fields=[
+                        "card", "has_seen", "is_folded", "bet_amount"])
                 room_locked.game_started = True
-                room_locked.save(update_fields=["game_started"])
-                room.game_started = True
+                room_locked.current_stake = MIN_BET
+                room_locked.turn_player = ordered_players[0]
+                room_locked.save(update_fields=[
+                    "game_started", "current_stake", "turn_player"])
                 dealt = True
         if dealt:
             _notify_room(room.room_code, "game_started")
-
-    if room.game_started and all(p.has_played for p in players):
-        return redirect('reveal_game', room_code=room.room_code)
-
-    evaluated = []
-    for p in players:
-        if p.card and len(p.card) == 3:
-            evaluated.append((p, evaluate_hand(p.card)))
-
-    winner_player = None
-    if evaluated:
-        winner_player, _ = max(evaluated, key=lambda x: (-x[1][0], x[1][1]))
+            _run_bot_turns(room_code)
+            return redirect('betting_round', room_code=room.room_code)
 
     return render(request, "home/room.html", {
         "room_code": room.room_code,
         "players": players,
         "current_player": current_player,
-        "evaluated": evaluated,
-        "winner": winner_player,
         "waiting_for_more_players": waiting_for_more_players,
         "player_count": players.count(),
     })
 
 
+def _active_players(room):
+    return list(Player.objects.filter(room=room, is_folded=False).order_by('id'))
+
+
+def _advance_turn(room):
+    """Move the turn to the next active player. Returns True if the round
+    is over (one or zero active players remain)."""
+    ordered_ids = list(
+        Player.objects.filter(room=room).order_by('id').values_list('id', flat=True))
+    folded_ids = set(
+        Player.objects.filter(room=room, is_folded=True).values_list('id', flat=True))
+    current_id = room.turn_player_id
+    next_id = next_active_player_id(ordered_ids, folded_ids, current_id)
+
+    active_count = len(ordered_ids) - len(folded_ids)
+    if active_count <= 1:
+        return True
+
+    room.turn_player_id = next_id
+    room.save(update_fields=["turn_player"])
+    return False
+
+
+def _run_bot_turns(room_code):
+    """Advance the turn through any consecutive bot players, having each
+    one act automatically. Returns True if the round ended (settled)."""
+    while True:
+        room = GameRoom.objects.select_related('turn_player').get(room_code=room_code)
+        if not room.game_started or room.turn_player is None or not room.turn_player.is_bot:
+            return False
+
+        bot = room.turn_player
+        if not bot.has_seen:
+            bot.has_seen = True
+
+        rank_num, _ = evaluate_hand(bot.card)
+        required = required_amount(room.current_stake, has_seen=True)
+        decision = bot_decision(rank_num, bot.balance, required)
+
+        if decision == "fold":
+            bot.is_folded = True
+            bot.save(update_fields=["has_seen", "is_folded"])
+        else:
+            pay = min(required, bot.balance)
+            bot.balance -= pay
+            bot.bet_amount += pay
+            bot.save(update_fields=["has_seen", "balance", "bet_amount"])
+
+        _notify_room(room_code, "bot_acted")
+
+        if _advance_turn(room):
+            _notify_room(room_code, "reveal")
+            return True
+
+
 @login_required
-def play_card(request, room_code):
+def betting_round(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
-    players = Player.objects.filter(room=room)
-
-    player = players.filter(user=request.user).first()
-    if player and not player.has_played:
-        player.has_played = True
-        player.save(update_fields=["has_played"])
-        _notify_room(room_code, "player_played")
-
-    for bot in players.filter(is_bot=True, has_played=False):
-        bot.has_played = True
-        bot.save(update_fields=["has_played"])
-
-    if room.game_started and all(p.has_played for p in players):
-        _notify_room(room_code, "reveal")
-        return redirect('reveal_game', room_code=room_code)
-
-    return redirect('room', room_code=room_code)
-
-
-@login_required
-def reveal_game(request, room_code):
-    room = get_object_or_404(GameRoom, room_code=room_code)
-    players = Player.objects.filter(room=room)
+    players = Player.objects.filter(room=room).order_by('id')
     current_player = players.filter(user=request.user).first()
 
     if not current_player:
         return redirect('lobby')
 
-    return render(request, "home/reveal.html", {
+    if not room.game_started:
+        return redirect('final_reveal', room_code=room_code)
+
+    is_my_turn = room.turn_player_id == current_player.id and not current_player.is_folded
+    my_required = required_amount(room.current_stake, current_player.has_seen)
+    active = _active_players(room)
+    can_show = is_my_turn and len(active) == 2
+
+    return render(request, "home/betting_round.html", {
         "room_code": room.room_code,
+        "room": room,
         "players": players,
         "current_player": current_player,
+        "is_my_turn": is_my_turn,
+        "my_required": my_required,
+        "can_show": can_show,
+        "pot": sum(p.bet_amount for p in players),
     })
+
+
+@login_required
+def see_cards(request, room_code):
+    room = get_object_or_404(GameRoom, room_code=room_code)
+    player = Player.objects.filter(room=room, user=request.user).first()
+
+    if room.game_started and player and not player.is_folded and not player.has_seen:
+        player.has_seen = True
+        player.save(update_fields=["has_seen"])
+        _notify_room(room_code, "player_saw_cards")
+
+    return redirect('betting_round', room_code=room_code)
+
+
+@login_required
+def chaal(request, room_code):
+    room = get_object_or_404(GameRoom, room_code=room_code)
+
+    if request.method == "POST" and room.game_started:
+        with transaction.atomic():
+            room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
+            player = (Player.objects.select_for_update()
+                      .filter(room=room, user=request.user).first())
+
+            if (player and not player.is_folded
+                    and room_locked.turn_player_id == player.id):
+                required = required_amount(room_locked.current_stake, player.has_seen)
+                pay = min(required, player.balance)
+                player.balance -= pay
+                player.bet_amount += pay
+                player.save(update_fields=["balance", "bet_amount"])
+                _notify_room(room_code, "chaal")
+
+                round_over = _advance_turn(room_locked)
+                if round_over:
+                    _notify_room(room_code, "reveal")
+                    return redirect('final_reveal', room_code=room_code)
+
+        if _run_bot_turns(room_code):
+            return redirect('final_reveal', room_code=room_code)
+
+    return redirect('betting_round', room_code=room_code)
+
+
+@login_required
+def fold(request, room_code):
+    room = get_object_or_404(GameRoom, room_code=room_code)
+
+    if request.method == "POST" and room.game_started:
+        with transaction.atomic():
+            room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
+            player = (Player.objects.select_for_update()
+                      .filter(room=room, user=request.user).first())
+
+            if (player and not player.is_folded
+                    and room_locked.turn_player_id == player.id):
+                player.is_folded = True
+                player.save(update_fields=["is_folded"])
+                _notify_room(room_code, "fold")
+
+                round_over = _advance_turn(room_locked)
+                if round_over:
+                    _notify_room(room_code, "reveal")
+                    return redirect('final_reveal', room_code=room_code)
+
+        if _run_bot_turns(room_code):
+            return redirect('final_reveal', room_code=room_code)
+
+    return redirect('betting_round', room_code=room_code)
+
+
+@login_required
+def show(request, room_code):
+    room = get_object_or_404(GameRoom, room_code=room_code)
+
+    if request.method == "POST" and room.game_started:
+        with transaction.atomic():
+            room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
+            player = (Player.objects.select_for_update()
+                      .filter(room=room, user=request.user).first())
+            active = _active_players(room_locked)
+
+            if (player and not player.is_folded and len(active) == 2
+                    and room_locked.turn_player_id == player.id):
+                required = required_amount(room_locked.current_stake, player.has_seen)
+                pay = min(required, player.balance)
+                player.balance -= pay
+                player.bet_amount += pay
+                player.save(update_fields=["balance", "bet_amount"])
+                _notify_room(room_code, "show")
+                return redirect('final_reveal', room_code=room_code)
+
+    return redirect('betting_round', room_code=room_code)
 
 
 @login_required
@@ -202,13 +338,15 @@ def reset_score(request, room_code):
         p.total_score = 0
         p.score = 0
         p.card = []
-        p.has_played = False
-        p.has_bet = False
+        p.has_seen = False
+        p.is_folded = False
         p.bet_amount = 0
         p.save()
 
     room.game_started = False
-    room.save(update_fields=["game_started"])
+    room.current_stake = MIN_BET
+    room.turn_player = None
+    room.save(update_fields=["game_started", "current_stake", "turn_player"])
     _notify_room(room_code, "reset")
 
     return redirect('start_game', room_code=room_code)
@@ -219,74 +357,24 @@ def add_bot(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
 
     if Player.objects.filter(room=room).count() < MAX_PLAYERS:
-        Player.objects.create(room=room, is_bot=True, card=[],
-                              has_played=False)
+        Player.objects.create(room=room, is_bot=True, card=[])
         _notify_room(room_code, "player_joined")
 
     return redirect('room', room_code=room_code)
 
 
-def _bot_bet_amount(bot):
-    """Bots bet proportionally to hand strength."""
-    rank_num, _ = evaluate_hand(bot.card)
-    by_rank = {1: 100, 2: 90, 3: 70, 4: 50, 5: 30, 6: MIN_BET}
-    return min(bot.balance, by_rank[rank_num])
-
-
-@login_required  # csrf_exempt removed — betting must be CSRF-protected
-def bet_phase(request, room_code):
-    room = get_object_or_404(GameRoom, room_code=room_code)
-
-    if request.method == "POST":
-        try:
-            requested = int(request.POST.get("bet", MIN_BET))
-        except ValueError:
-            return HttpResponse("Invalid bet", status=400)
-
-        with transaction.atomic():
-            player = (Player.objects.select_for_update()
-                      .filter(room=room, user=request.user).first())
-            if player and not player.has_bet:
-                if player.balance < MIN_BET:
-                    bet = player.balance  # all-in
-                else:
-                    bet = max(MIN_BET, min(requested, player.balance))
-                player.balance -= bet
-                player.bet_amount = bet
-                player.has_bet = True
-                player.save(update_fields=["balance", "bet_amount",
-                                           "has_bet"])
-                _notify_room(room_code, "bet_placed")
-
-    with transaction.atomic():
-        for bot in (Player.objects.select_for_update()
-                    .filter(room=room, is_bot=True, has_bet=False)):
-            bot_bet = _bot_bet_amount(bot)
-            bot.balance -= bot_bet
-            bot.bet_amount = bot_bet
-            bot.has_bet = True
-            bot.save(update_fields=["balance", "bet_amount", "has_bet"])
-
-    players = Player.objects.filter(room=room)
-    if players.exists() and all(p.has_bet for p in players):
-        _notify_room(room_code, "reveal")
-        return redirect('final_reveal', room_code=room_code)
-
-    return render(request, "home/reveal.html", {
-        "players": players,
-        "room_code": room_code,
-        "current_player": players.filter(user=request.user).first(),
-    })
-
-
 @login_required
 def final_reveal(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
-    players = list(Player.objects.filter(room=room))
+    players = list(Player.objects.filter(room=room).order_by('id'))
+    folded_ids = {p.id for p in players if p.is_folded}
 
+    # Winner is whoever's left standing: everyone who folded is excluded,
+    # so this covers both a fold-out (one player left) and a show
+    # (compare the hands of whoever called it).
     evaluated = []
     for p in players:
-        if p.card and len(p.card) == 3:
+        if p.card and len(p.card) == 3 and not p.is_folded:
             rank_num, card_vals = evaluate_hand(p.card)
             evaluated.append((p, rank_num, card_vals))
 
@@ -311,12 +399,15 @@ def final_reveal(request, room_code):
 
                 for p in players:
                     p.bet_amount = 0
-                    p.has_played = False
-                    p.has_bet = False
+                    p.has_seen = False
+                    p.is_folded = False
                     p.save()
 
                 room_locked.game_started = False
-                room_locked.save(update_fields=["game_started"])
+                room_locked.current_stake = MIN_BET
+                room_locked.turn_player = None
+                room_locked.save(update_fields=[
+                    "game_started", "current_stake", "turn_player"])
                 room.game_started = False
         _notify_room(room.room_code, "settled")
 
@@ -325,6 +416,7 @@ def final_reveal(request, room_code):
         "winner": winner_player,
         "room_code": room.room_code,
         "evaluated": evaluated,
+        "folded_ids": folded_ids,
         "current_player": next(
             (p for p in players if p.user_id == request.user.id), None),
     })

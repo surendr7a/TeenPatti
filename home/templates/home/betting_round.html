@@ -1,0 +1,160 @@
+{% extends "home/base.html" %}
+{% load static card_svg %}
+
+{% block title %}Betting Round | Teen Patti{% endblock %}
+{% block content %}
+<script>
+  document.body.dataset.sfxDeal = "1";
+</script>
+
+<!-- Casino Background -->
+<div class="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950">
+  <div class="pointer-events-none fixed inset-0 opacity-40 blur-3xl"
+    style="background:
+      radial-gradient(circle at 15% 20%, #a855f7 0, transparent 45%),
+      radial-gradient(circle at 85% 10%, #22c55e 0, transparent 45%),
+      radial-gradient(circle at 70% 85%, #f59e0b 0, transparent 45%),
+      radial-gradient(circle at 30% 80%, #06b6d4 0, transparent 45%);">
+  </div>
+
+  <div class="relative max-w-5xl mx-auto px-6 py-10">
+    <div class="rounded-3xl border border-white/10 bg-white/5 backdrop-blur-xl shadow-[0_0_90px_rgba(168,85,247,0.15)] p-8">
+
+      <!-- Header -->
+      <div class="text-center mb-8">
+        <h1 class="text-4xl font-extrabold tracking-wide bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 text-transparent bg-clip-text">
+          Betting Round
+        </h1>
+        <div class="mt-3 flex justify-center gap-6 text-lg font-semibold text-white/80">
+          <span>Pot: <span class="text-amber-300">{{ pot }}</span></span>
+          <span>Stake: <span class="text-amber-300">{{ room.current_stake }}</span></span>
+        </div>
+        <div class="mt-2 text-white/70">
+          {% if is_my_turn %}
+            <span class="text-green-300 font-semibold">Your turn</span>
+          {% else %}
+            Waiting on {{ room.turn_player.user.username|default:"a bot" }}…
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Players -->
+      <ul class="space-y-4">
+        {% for p in players %}
+        <li class="flex items-center gap-4 p-4 rounded-2xl border
+          {% if p.id == room.turn_player_id and not p.is_folded %}
+            border-amber-400 bg-amber-500/10 shadow-[0_0_25px_rgba(245,158,11,0.3)]
+          {% else %}
+            border-white/10 bg-white/5
+          {% endif %}">
+
+          <div class="w-10 h-10 rounded-full flex items-center justify-center text-xl bg-white/10 border border-white/10 shrink-0">
+            {% if p.is_bot %}🤖{% else %}🧑{% endif %}
+          </div>
+
+          <div class="w-32 shrink-0">
+            <div class="font-semibold text-white/90">
+              {% if p.is_bot %}Bot {{ forloop.counter }}{% else %}{{ p.user.username }}{% endif %}
+            </div>
+            <div class="text-xs text-white/50">💰 {{ p.balance }}</div>
+          </div>
+
+          <div class="flex gap-1">
+            {% if p.user == request.user or p.is_folded %}
+              {% for c in p.card %}
+                {% card_svg c 40 60 %}
+              {% endfor %}
+            {% elif p.has_seen %}
+              {% for _ in p.card %}
+                <div class="w-10 h-[60px] rounded-lg border border-white/10 bg-gradient-to-br from-slate-700/50 to-slate-900/50"></div>
+              {% endfor %}
+            {% else %}
+              {% for _ in p.card %}
+                <div class="w-10 h-[60px] rounded-lg border border-white/10 bg-gradient-to-br from-indigo-700/60 to-slate-900/60"></div>
+              {% endfor %}
+            {% endif %}
+          </div>
+
+          <div class="ml-auto text-right text-sm">
+            {% if p.is_folded %}
+              <span class="px-2 py-1 rounded-full bg-red-500/15 text-red-300 border border-red-500/20">Folded</span>
+            {% elif p.has_seen %}
+              <span class="px-2 py-1 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/20">Seen</span>
+            {% else %}
+              <span class="px-2 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/20">Blind</span>
+            {% endif %}
+            <div class="mt-1 text-white/60">Bet: {{ p.bet_amount }}</div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <!-- My actions -->
+      <div class="mt-10 max-w-md mx-auto text-center space-y-3">
+        {% if current_player.is_folded %}
+          <p class="text-white/60">You folded. Waiting for the round to end…</p>
+        {% elif is_my_turn %}
+          <p class="text-white/70">
+            {% if current_player.has_seen %}
+              You've seen your cards. Chaal costs {{ my_required }}.
+            {% else %}
+              Playing blind. Chaal costs {{ my_required }} — see your cards first if you want to look before betting (seeing doubles the cost).
+            {% endif %}
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            {% if not current_player.has_seen %}
+              <form method="post" action="{% url 'see_cards' room_code=room_code %}">
+                {% csrf_token %}
+                <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-sky-500 to-indigo-500 hover:opacity-90">
+                  👁️ See Cards
+                </button>
+              </form>
+            {% endif %}
+            <form method="post" action="{% url 'chaal' room_code=room_code %}">
+              {% csrf_token %}
+              <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-fuchsia-500 to-indigo-500 hover:opacity-90">
+                ✅ Chaal ({{ my_required }})
+              </button>
+            </form>
+            <form method="post" action="{% url 'fold' room_code=room_code %}">
+              {% csrf_token %}
+              <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-red-500 to-rose-600 hover:opacity-90">
+                🚫 Fold
+              </button>
+            </form>
+            {% if can_show %}
+              <form method="post" action="{% url 'show' room_code=room_code %}">
+                {% csrf_token %}
+                <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-amber-400 to-orange-500 hover:opacity-90">
+                  👀 Show
+                </button>
+              </form>
+            {% endif %}
+          </div>
+        {% else %}
+          {% if not current_player.has_seen %}
+            <form method="post" action="{% url 'see_cards' room_code=room_code %}">
+              {% csrf_token %}
+              <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-sky-500 to-indigo-500 hover:opacity-90">
+                👁️ See Cards
+              </button>
+            </form>
+          {% endif %}
+          <p class="text-white/70">Waiting for your turn…</p>
+        {% endif %}
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
+  socket.onmessage = () => location.reload();
+  socket.onclose = () => setTimeout(() => location.reload(), 5000);
+})();
+</script>
+
+{% endblock %}

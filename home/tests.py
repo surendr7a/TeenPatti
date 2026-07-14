@@ -1,5 +1,6 @@
 from django.test import SimpleTestCase
 
+from .game_logic import bot_decision, next_active_player_id, required_amount
 from .utils import deal_cards, evaluate_hand, generate_deck
 
 TRAIL, PURE_SEQ, SEQ, FLUSH, PAIR, HIGH = 1, 2, 3, 4, 5, 6
@@ -82,3 +83,72 @@ class DealCardsTests(SimpleTestCase):
             deal_cards(0)
         with self.assertRaises(ValueError):
             deal_cards(18)  # 18 * 3 = 54 > 52
+
+
+class RequiredAmountTests(SimpleTestCase):
+
+    def test_blind_calls_at_stake(self):
+        self.assertEqual(required_amount(20, has_seen=False), 20)
+
+    def test_seen_calls_at_double_stake(self):
+        self.assertEqual(required_amount(20, has_seen=True), 40)
+
+
+class NextActivePlayerTests(SimpleTestCase):
+
+    def test_advances_to_next_unfolded(self):
+        self.assertEqual(next_active_player_id([1, 2, 3], set(), 1), 2)
+
+    def test_skips_folded_players(self):
+        self.assertEqual(next_active_player_id([1, 2, 3], {2}, 1), 3)
+
+    def test_wraps_around(self):
+        self.assertEqual(next_active_player_id([1, 2, 3], set(), 3), 1)
+
+    def test_returns_sole_survivor_when_only_one_active(self):
+        self.assertEqual(next_active_player_id([1, 2, 3], {2, 3}, 1), 1)
+
+    def test_returns_none_with_no_players(self):
+        self.assertIsNone(next_active_player_id([], set(), 1))
+
+    def test_finds_next_when_current_player_just_folded(self):
+        """Regression: the acting player's fold is saved before this is
+        called, so current_id is itself in folded_ids. Must still find
+        the next unfolded player after their position, not bail out."""
+        self.assertEqual(
+            next_active_player_id([1, 2, 3], {1}, 1), 2)
+
+    def test_finds_next_when_current_folded_and_next_also_folded(self):
+        self.assertEqual(
+            next_active_player_id([1, 2, 3, 4], {1, 2}, 1), 3)
+
+    def test_wraps_when_current_player_just_folded(self):
+        self.assertEqual(
+            next_active_player_id([1, 2, 3], {3}, 3), 1)
+
+
+class BotDecisionTests(SimpleTestCase):
+
+    def test_folds_when_cannot_afford(self):
+        self.assertEqual(bot_decision(rank_num=1, balance=10, required=20),
+                          "fold")
+
+    def test_strong_hand_always_calls(self):
+        self.assertEqual(bot_decision(rank_num=1, balance=200, required=100),
+                          "chaal")
+
+    def test_weak_hand_folds_large_bet(self):
+        self.assertEqual(bot_decision(rank_num=6, balance=200, required=100),
+                          "fold")
+
+    def test_weak_hand_calls_small_bet(self):
+        self.assertEqual(bot_decision(rank_num=6, balance=200, required=20),
+                          "chaal")
+
+    def test_pair_folds_above_quarter_balance(self):
+        self.assertEqual(bot_decision(rank_num=5, balance=100, required=30),
+                          "fold")
+
+    def test_pair_calls_within_quarter_balance(self):
+        self.assertEqual(bot_decision(rank_num=5, balance=100, required=25),
+                          "chaal")

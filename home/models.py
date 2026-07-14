@@ -8,6 +8,12 @@ class GameRoom(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     game_started = models.BooleanField(default=False)
 
+    # Real betting-round state (blind/seen/chaal/fold/show).
+    current_stake = models.IntegerField(default=20)
+    turn_player = models.ForeignKey(
+        "Player", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+")
+
     def __str__(self):
         return self.room_code
 
@@ -16,13 +22,15 @@ class Player(models.Model):
     room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
     card = models.JSONField(null=True, blank=True)
     total_score = models.IntegerField(default=0)
-    has_played = models.BooleanField(default=False)
     is_bot = models.BooleanField(default=False)
     score = models.IntegerField(default=0)
 
-    balance = models.IntegerField(default=200)      
-    bet_amount = models.IntegerField(default=0)     
-    has_bet = models.BooleanField(default=False)
+    balance = models.IntegerField(default=200)
+    bet_amount = models.IntegerField(default=0)  # total contributed this round
+
+    # Betting-round status.
+    has_seen = models.BooleanField(default=False)
+    is_folded = models.BooleanField(default=False)
 
 class GameHistory(models.Model):
     room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
