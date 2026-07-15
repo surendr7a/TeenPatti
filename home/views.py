@@ -219,9 +219,17 @@ def betting_round(request, room_code):
     if not room.game_started:
         return redirect('final_reveal', room_code=room_code)
 
+    active = _active_players(room)
+    if len(active) <= 1:
+        # The round already ended (fold-out) but hasn't been settled yet —
+        # settlement only happens inside final_reveal itself. Without this,
+        # a client that reloads here (e.g. via the WebSocket "reveal" push
+        # racing ahead of the acting request's own redirect) gets stuck
+        # staring at a dead turn_player that will never act again.
+        return redirect('final_reveal', room_code=room_code)
+
     is_my_turn = room.turn_player_id == current_player.id and not current_player.is_folded
     my_required = required_amount(room.current_stake, current_player.has_seen)
-    active = _active_players(room)
     can_show = is_my_turn and len(active) == 2
 
     return render(request, "home/betting_round.html", {
