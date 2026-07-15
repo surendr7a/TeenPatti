@@ -100,18 +100,18 @@
     <div class="felt-table mt-16">
       {% for p in opponents %}
         <div class="seat {% if forloop.first %}seat-top-left{% else %}seat-top-right{% endif %}">
-          <div class="avatar-ring {% if p.id == room.turn_player_id and not p.is_folded %}turn{% endif %}"
+          <div class="avatar-ring {% if p.id == room.turn_player_id and not p.is_folded %}turn turn-glow{% endif %}"
                style="background: {{ p.avatar_color }}33; border-color: {{ p.avatar_color }};">
             {{ p.avatar_emoji }}
           </div>
           <div class="mt-1 text-sm font-semibold text-white/90 truncate max-w-[9rem]">{{ p.display_name }}</div>
           <div class="text-xs text-amber-300">💰 {{ p.balance }}</div>
-          <div class="flex gap-1 mt-1">
+          <div class="opp-cards flex gap-1 mt-1">
             {% if p.is_folded %}
-              {% for c in p.card %}{% card_svg c 30 45 %}{% endfor %}
+              {% for c in p.card %}<span class="card-flip inline-block">{% card_svg c 30 45 %}</span>{% endfor %}
             {% else %}
               {% for _ in p.card %}
-                <div class="w-[30px] h-[45px] rounded border border-white/10 bg-gradient-to-br from-indigo-700/60 to-slate-900/60"></div>
+                <div class="card-deal w-[30px] h-[45px] rounded border border-white/10 bg-gradient-to-br from-indigo-700/60 to-slate-900/60"></div>
               {% endfor %}
             {% endif %}
           </div>
@@ -135,24 +135,24 @@
           <div class="chip" style="background:#22c55e;"></div>
         </div>
         <div class="text-xs uppercase tracking-wide text-white/50">Pot</div>
-        <div class="text-2xl font-extrabold text-amber-300">{{ pot }}</div>
+        <div class="pop-in text-2xl font-extrabold text-amber-300">{{ pot }}</div>
       </div>
     </div>
 
     <!-- My seat: normal document flow, pulled up to touch the table rim -->
     <div class="my-seat">
-      <div class="avatar-ring {% if is_my_turn %}turn{% endif %}"
+      <div class="avatar-ring {% if is_my_turn %}turn turn-glow{% endif %}"
            style="background: {{ current_player.avatar_color }}33; border-color: {{ current_player.avatar_color }};">
         {{ current_player.avatar_emoji }}
       </div>
       <div class="mt-1 font-semibold text-white/90">{{ current_player.display_name }} (You)</div>
       <div class="text-xs text-amber-300">💰 {{ current_player.balance }}</div>
-      <div class="flex gap-1 mt-2">
+      <div class="my-cards flex gap-1 mt-2">
         {% if current_player.has_seen or current_player.is_folded %}
-          {% for c in current_player.card %}{% card_svg c 44 66 %}{% endfor %}
+          {% for c in current_player.card %}<span class="card-flip inline-block">{% card_svg c 44 66 %}</span>{% endfor %}
         {% else %}
           {% for _ in current_player.card %}
-            <div class="w-[44px] h-[66px] rounded-lg border border-white/10 bg-gradient-to-br from-indigo-700/60 to-slate-900/60"></div>
+            <div class="card-deal w-[44px] h-[66px] rounded-lg border border-white/10 bg-gradient-to-br from-indigo-700/60 to-slate-900/60"></div>
           {% endfor %}
         {% endif %}
       </div>
@@ -222,6 +222,47 @@
   const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
   socket.onmessage = () => location.reload();
   socket.onclose = () => setTimeout(() => location.reload(), 5000);
+})();
+
+// Play a quick animation for Pack/Chaal/Show before the page navigates
+// away on submit, so the action reads as something physically happening
+// at the table rather than an instant page swap.
+(() => {
+  function animateThenSubmit(form, run, delay) {
+    if (!form) return;
+    let submitted = false;
+    form.addEventListener("submit", (e) => {
+      if (submitted) return;
+      e.preventDefault();
+      run();
+      submitted = true;
+      setTimeout(() => form.submit(), delay);
+    });
+  }
+
+  function tossChip() {
+    const pot = document.querySelector(".pot-center");
+    const seat = document.querySelector(".my-seat .avatar-ring");
+    if (!pot || !seat) return;
+    const potRect = pot.getBoundingClientRect();
+    const seatRect = seat.getBoundingClientRect();
+    const chip = document.createElement("div");
+    chip.className = "flying-chip";
+    chip.style.left = (seatRect.left + seatRect.width / 2 - 14) + "px";
+    chip.style.top = (seatRect.top + seatRect.height / 2 - 14) + "px";
+    chip.style.background = "#f5c518";
+    chip.style.setProperty("--tp-dx", (potRect.left - seatRect.left) + "px");
+    chip.style.setProperty("--tp-dy", (potRect.top - seatRect.top) + "px");
+    document.body.appendChild(chip);
+    setTimeout(() => chip.remove(), 550);
+  }
+
+  animateThenSubmit(document.querySelector('form[action*="/fold/"]'), () => {
+    document.querySelectorAll(".my-cards > *").forEach(el => el.classList.add("card-packing"));
+  }, 320);
+
+  animateThenSubmit(document.querySelector('form[action*="/chaal/"]'), tossChip, 280);
+  animateThenSubmit(document.querySelector('form[action*="/show/"]'), tossChip, 280);
 })();
 </script>
 

@@ -8,6 +8,13 @@
   document.body.dataset.sfxDeal = "1";
 </script>
 
+<style>
+  .result-row { animation: tp-pop-in 0.4s cubic-bezier(.2,.8,.2,1) both; }
+  .result-row:nth-child(1) { animation-delay: 0.1s; }
+  .result-row:nth-child(2) { animation-delay: 0.3s; }
+  .result-row:nth-child(3) { animation-delay: 0.5s; }
+</style>
+
 <div class="casino-floor min-h-screen text-slate-100 -m-6 p-6 rounded-3xl">
   <!-- Confetti canvas (only visible when we run JS) -->
   <canvas id="confetti-canvas" class="fixed inset-0 pointer-events-none z-[9999] hidden"></canvas>
@@ -23,7 +30,7 @@
     <!-- Results List -->
     <ul class="space-y-5">
       {% for p in players %}
-      <li>
+      <li class="result-row">
         {% if p == winner %}
         <!-- WINNER: extra glow + animated shimmer border -->
         <div class="rounded-2xl p-[2px]
@@ -50,7 +57,7 @@
               <!-- Cards -->
               <div class="flex gap-2 flex-wrap">
                 {% for c in p.card %}
-                  {% card_svg c 48 72 %}
+                  <span class="card-flip inline-block">{% card_svg c 48 72 %}</span>
                 {% endfor %}
               </div>
 
@@ -93,7 +100,7 @@
             <!-- Cards -->
             <div class="flex gap-2 flex-wrap">
               {% for c in p.card %}
-                {% card_svg c 48 72 %}
+                <span class="card-flip inline-block">{% card_svg c 48 72 %}</span>
               {% endfor %}
             </div>
 
