@@ -5,8 +5,9 @@
     <h1 class="text-2xl font-bold mb-4">Dashboard</h1>
     <p>Welcome to your dashboard, {{ request.user.username }} 👋</p>
 
-    <div class="mt-6">
+    <div class="mt-6 flex gap-4">
       <a href="{% url 'lobby' %}" class="text-blue-400 hover:underline">Go to Game Lobby</a>
+      <a href="{% url 'choose_avatar' %}" class="text-blue-400 hover:underline">🎭 Choose Your Character</a>
     </div>
   </div>
 {% endblock %}

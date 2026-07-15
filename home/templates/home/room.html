@@ -9,14 +9,7 @@
 
 
 <!-- Casino Background -->
-<div class="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 text-white">
-  <div class="pointer-events-none fixed inset-0 opacity-40 blur-3xl"
-       style="background:
-        radial-gradient(circle at 15% 20%, #a855f7 0, transparent 45%),
-        radial-gradient(circle at 85% 10%, #22c55e 0, transparent 45%),
-        radial-gradient(circle at 70% 85%, #f59e0b 0, transparent 45%),
-        radial-gradient(circle at 30% 80%, #06b6d4 0, transparent 45%);">
-  </div>
+<div class="casino-floor min-h-screen text-white -m-6 p-6 rounded-3xl">
 
   <div class="relative max-w-6xl mx-auto px-6 py-10">
 
@@ -44,16 +37,11 @@
           ">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-2 text-lg font-semibold">
-                <span class="text-2xl">
-                  {% if p.is_bot %}🤖{% elif p.user %}🧑{% else %}👤{% endif %}
+                <span class="text-2xl w-9 h-9 rounded-full flex items-center justify-center"
+                      style="background: {{ p.avatar_color }}33; border: 2px solid {{ p.avatar_color }};">
+                  {{ p.avatar_emoji }}
                 </span>
-                {% if p.is_bot %}
-                  Bot {{ forloop.counter }}
-                {% elif p.user %}
-                  {{ p.user.username|default:p.user.email }}
-                {% else %}
-                  Guest
-                {% endif %}
+                {{ p.display_name }}
               </div>
               <span class="text-sm text-yellow-400">💰 {{ p.balance }}</span>
             </div>

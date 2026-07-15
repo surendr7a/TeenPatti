@@ -1,0 +1,70 @@
+{% extends "home/base.html" %}
+
+{% block title %}Choose Your Character | Teen Patti{% endblock %}
+{% block content %}
+
+<div class="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 text-white -m-6 p-6 rounded-3xl">
+  <div class="max-w-3xl mx-auto py-10">
+    <h1 class="text-4xl font-extrabold tracking-wide text-center mb-2
+               bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-500
+               text-transparent bg-clip-text">
+      Choose Your Character
+    </h1>
+    <p class="text-center text-white/60 mb-8">
+      Pick a look and a name — this is who you'll be at the table.
+    </p>
+
+    <form method="post" class="space-y-8">
+      {% csrf_token %}
+
+      <div class="max-w-sm mx-auto">
+        <label class="block text-sm font-semibold text-white/70 mb-2">Nickname</label>
+        <input
+          type="text"
+          name="nickname"
+          maxlength="30"
+          required
+          value="{{ current_profile.nickname|default:'' }}"
+          placeholder="e.g. Ace, Maverick, Lucky7"
+          class="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/15
+                 text-white placeholder-white/30 focus:outline-none
+                 focus:border-fuchsia-400/60"
+        />
+      </div>
+
+      <div class="grid grid-cols-3 sm:grid-cols-4 gap-4 max-w-2xl mx-auto">
+        {% for avatar_id, emoji, color in avatars %}
+          <label class="avatar-option cursor-pointer">
+            <input type="radio" name="avatar_model_id" value="{{ avatar_id }}"
+              {% if current_profile.avatar_model_id == avatar_id or not current_profile and forloop.first %}checked{% endif %}
+              class="peer sr-only">
+            <div class="rounded-2xl border-2 border-white/10 bg-white/5 p-4
+                        flex flex-col items-center gap-2 transition
+                        peer-checked:border-amber-400
+                        peer-checked:shadow-[0_0_25px_rgba(245,158,11,0.45)]
+                        peer-checked:bg-amber-500/10
+                        hover:border-white/25">
+              <div class="w-14 h-14 rounded-full flex items-center justify-center text-3xl"
+                   style="background: {{ color }}33; border: 2px solid {{ color }};">
+                {{ emoji }}
+              </div>
+            </div>
+          </label>
+        {% endfor %}
+      </div>
+
+      <div class="text-center">
+        <button type="submit"
+          class="px-8 py-3 rounded-2xl font-bold
+                 bg-gradient-to-r from-fuchsia-500 to-indigo-500
+                 hover:from-fuchsia-400 hover:to-indigo-400
+                 shadow-[0_0_25px_rgba(168,85,247,0.45)]
+                 active:scale-95 transition">
+          🎲 Save & Go to Lobby
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

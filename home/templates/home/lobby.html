@@ -15,6 +15,16 @@
   </header>
 
   <main class="lobby-main">
+    <section class="card" style="text-align:center;">
+      {% if current_profile %}
+        <div style="font-size:2rem;">{{ current_profile.avatar_emoji }}</div>
+        <p>Playing as <strong>{{ current_profile.nickname }}</strong></p>
+      {% else %}
+        <p>You haven't picked a character yet.</p>
+      {% endif %}
+      <a href="{% url 'choose_avatar' %}" class="btn btn-secondary">🎭 Choose Your Character</a>
+    </section>
+
     <section class="card">
       <h2>Create a Game Room</h2>
       <form method="post">

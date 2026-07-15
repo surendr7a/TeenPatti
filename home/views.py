@@ -11,13 +11,58 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from social_django.utils import psa
 
+from .avatars import AVATAR_CHOICES, avatar_for
 from .game_logic import bot_decision, next_active_player_id, required_amount
-from .models import GameHistory, GameRoom, Player
+from .models import GameHistory, GameRoom, Player, PlayerProfile
 from .utils import deal_cards, evaluate_hand
 
 MIN_BET = 20
 STARTING_BALANCE = 200
 MAX_PLAYERS = 3
+
+
+def _attach_avatars(players, request_user):
+    """Annotate each Player with .display_name/.avatar_emoji/.avatar_color
+    from their owner's active PlayerProfile, falling back to the default
+    avatar and username/'Bot N' when no profile has been chosen yet."""
+    user_ids = [p.user_id for p in players if p.user_id]
+    profiles = {
+        pr.user_id: pr for pr in
+        PlayerProfile.objects.filter(user_id__in=user_ids, is_active=True)
+    }
+    for i, p in enumerate(players):
+        profile = profiles.get(p.user_id)
+        if p.is_bot:
+            p.avatar_emoji, p.avatar_color = "🤖", "#475569"
+            p.display_name = f"Bot {i + 1}"
+        elif profile:
+            p.avatar_emoji, p.avatar_color = avatar_for(profile.avatar_model_id)
+            p.display_name = profile.nickname
+        else:
+            p.avatar_emoji, p.avatar_color = avatar_for(None)
+            p.display_name = p.user.username if p.user else "Guest"
+    return players
+
+
+@login_required
+def choose_avatar(request):
+    profile = PlayerProfile.objects.filter(user=request.user, is_active=True).first()
+
+    if request.method == "POST":
+        nickname = (request.POST.get("nickname") or "").strip()[:30]
+        avatar_model_id = request.POST.get("avatar_model_id", AVATAR_CHOICES[0][0])
+        if nickname and any(a[0] == avatar_model_id for a in AVATAR_CHOICES):
+            PlayerProfile.objects.filter(user=request.user, is_active=True).update(is_active=False)
+            PlayerProfile.objects.update_or_create(
+                user=request.user, nickname=nickname,
+                defaults={"avatar_model_id": avatar_model_id, "is_active": True},
+            )
+            return redirect('lobby')
+
+    return render(request, "home/choose_avatar.html", {
+        "avatars": AVATAR_CHOICES,
+        "current_profile": profile,
+    })
 
 
 def _notify_room(room_code, event="update"):
@@ -60,7 +105,15 @@ def lobby(request):
             code = request.POST.get("room_code", "").strip()
             if code and GameRoom.objects.filter(room_code=code).exists():
                 return redirect('start_game', room_code=code)
-    return render(request, "home/lobby.html")
+
+    current_profile = None
+    if request.user.is_authenticated:
+        current_profile = PlayerProfile.objects.filter(
+            user=request.user, is_active=True).first()
+        if current_profile:
+            current_profile.avatar_emoji, _ = avatar_for(current_profile.avatar_model_id)
+
+    return render(request, "home/lobby.html", {"current_profile": current_profile})
 
 
 def _latest_balance(user, exclude_room=None):
@@ -143,12 +196,14 @@ def room(request, room_code):
             _run_bot_turns(room_code)
             return redirect('betting_round', room_code=room.room_code)
 
+    players = _attach_avatars(list(players), request.user)
+
     return render(request, "home/room.html", {
         "room_code": room.room_code,
         "players": players,
         "current_player": current_player,
         "waiting_for_more_players": waiting_for_more_players,
-        "player_count": players.count(),
+        "player_count": len(players),
     })
 
 
@@ -232,11 +287,18 @@ def betting_round(request, room_code):
     my_required = required_amount(room.current_stake, current_player.has_seen)
     can_show = is_my_turn and len(active) == 2
 
+    players = _attach_avatars(list(players), request.user)
+    current_player = next(p for p in players if p.id == current_player.id)
+    turn_player = next((p for p in players if p.id == room.turn_player_id), None)
+    opponents = [p for p in players if p.id != current_player.id]
+
     return render(request, "home/betting_round.html", {
         "room_code": room.room_code,
         "room": room,
         "players": players,
+        "opponents": opponents,
         "current_player": current_player,
+        "turn_player": turn_player,
         "is_my_turn": is_my_turn,
         "my_required": my_required,
         "can_show": can_show,
@@ -375,6 +437,7 @@ def add_bot(request, room_code):
 def final_reveal(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
     players = list(Player.objects.filter(room=room).order_by('id'))
+    players = _attach_avatars(players, request.user)
     folded_ids = {p.id for p in players if p.is_folded}
 
     # Winner is whoever's left standing: everyone who folded is excluded,
