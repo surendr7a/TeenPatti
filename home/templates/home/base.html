@@ -108,23 +108,142 @@
     const KEY = "tp_sound_enabled"; // "1" on, "0" off
     const btn = () => document.getElementById("soundToggle");
 
-    // ---- audio files ----
+    // ---- recorded audio files ----
     const clickSfx = new Audio("{% static 'sfx/click.mp3' %}");
     const dealSfx  = new Audio("{% static 'sfx/deal.mp3' %}");
     const winSfx   = new Audio("{% static 'sfx/win.mp3' %}");
-    const bgm      = new Audio("{% static 'sfx/bgm.mp3' %}");
-    bgm.loop = true;
 
     clickSfx.volume = 0.35;
     dealSfx.volume  = 0.45;
     winSfx.volume   = 0.55;
-    bgm.volume      = 0.25;
-
-    // Try to start BGM muted (often allowed), then unmute on first tap.
-    bgm.muted = true;
-    bgm.play().catch(() => {});
 
     let unlocked = false;
+
+    // ---- synthesized casino SFX (Web Audio API — no files needed) ----
+    let audioCtx = null;
+    function getCtx() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      return audioCtx;
+    }
+
+    function playChip() {
+      const ctx = getCtx();
+      const clinks = 3;
+      for (let i = 0; i < clinks; i++) {
+        const t = ctx.currentTime + i * 0.045 + Math.random() * 0.01;
+        const dur = 0.09;
+        const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let j = 0; j < data.length; j++) data[j] = Math.random() * 2 - 1;
+
+        const noise = ctx.createBufferSource();
+        noise.buffer = buffer;
+        const band = ctx.createBiquadFilter();
+        band.type = "bandpass";
+        band.frequency.value = 2200 + Math.random() * 800;
+        band.Q.value = 8;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.5, t + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+        noise.connect(band).connect(gain).connect(ctx.destination);
+        noise.start(t);
+        noise.stop(t + dur + 0.02);
+      }
+    }
+
+    function playCardFlip() {
+      const ctx = getCtx();
+      const t = ctx.currentTime;
+      const dur = 0.15;
+      const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let j = 0; j < data.length; j++) data[j] = Math.random() * 2 - 1;
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const band = ctx.createBiquadFilter();
+      band.type = "bandpass";
+      band.Q.value = 1.2;
+      band.frequency.setValueAtTime(4000, t);
+      band.frequency.exponentialRampToValueAtTime(800, t + dur);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      noise.connect(band).connect(gain).connect(ctx.destination);
+      noise.start(t);
+      noise.stop(t + dur + 0.02);
+    }
+
+    function playFold() {
+      const ctx = getCtx();
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(60, t + 0.3);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.35, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    }
+
+    // Soft filtered brown-noise loop with a slow LFO sweep — a low casino-
+    // floor "room tone" to replace the missing bgm.mp3 asset.
+    let ambience = null;
+    function startAmbience() {
+      if (ambience) return;
+      const ctx = getCtx();
+      const dur = 4;
+      const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.02 * white) / 1.02;
+        data[i] = last * 3.5;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 500;
+
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.07;
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.value = 150;
+      lfo.connect(lfoGain).connect(filter.frequency);
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0.05;
+
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start();
+      lfo.start();
+
+      ambience = { src, lfo, gain };
+    }
+    function stopAmbience() {
+      if (!ambience) return;
+      const { src, lfo, gain } = ambience;
+      const ctx = gain.context;
+      const t = ctx.currentTime;
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      setTimeout(() => { try { src.stop(); lfo.stop(); } catch (e) {} }, 400);
+      ambience = null;
+    }
 
     function enabled() {
       return (localStorage.getItem(KEY) ?? "0") === "1";
@@ -153,14 +272,17 @@
       a.currentTime = 0;
       a.play().catch(() => {});
     }
+    function safePlaySynth(fn) {
+      if (!enabled()) return;
+      try { fn(); } catch (e) {}
+    }
 
     function unlockAudio() {
       if (unlocked) return;
       unlocked = true;
 
       if (enabled()) {
-        bgm.muted = false;
-        bgm.play().catch(() => {});
+        startAmbience();
         safePlay(clickSfx);
       }
       render();
@@ -186,25 +308,27 @@
           setEnabled(next);
 
           if (next) {
-            bgm.muted = false;
-            bgm.play().catch(() => {});
+            startAmbience();
             safePlay(clickSfx);
           } else {
-            bgm.pause();
+            stopAmbience();
           }
-
-          // OPTIONAL: If you want the button to disappear after first enable:
-          // if (next) b.classList.add("hidden");
         });
       }
 
-      // Click sound for buttons/links
+      // Click sound for buttons/links — a data-sfx attribute picks a
+      // synthesized casino sound instead of the generic click.
       document.addEventListener("click", (e) => {
         if (!unlocked || !enabled()) return;
         const target = e.target.closest("button, a, [role='button']");
         if (!target) return;
         if (target.getAttribute("disabled") !== null) return;
         if (target.id === "soundToggle") return;
+
+        const kind = target.dataset.sfx;
+        if (kind === "chip") return safePlaySynth(playChip);
+        if (kind === "cardflip") return safePlaySynth(playCardFlip);
+        if (kind === "fold") return safePlaySynth(playFold);
         safePlay(clickSfx);
       });
 

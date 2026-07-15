@@ -105,27 +105,27 @@
             {% if not current_player.has_seen %}
               <form method="post" action="{% url 'see_cards' room_code=room_code %}">
                 {% csrf_token %}
-                <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-sky-500 to-indigo-500 hover:opacity-90">
+                <button type="submit" data-sfx="cardflip" class="btn border-0 text-white bg-gradient-to-r from-sky-500 to-indigo-500 hover:opacity-90">
                   👁️ See Cards
                 </button>
               </form>
             {% endif %}
             <form method="post" action="{% url 'chaal' room_code=room_code %}">
               {% csrf_token %}
-              <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-fuchsia-500 to-indigo-500 hover:opacity-90">
+              <button type="submit" data-sfx="chip" class="btn border-0 text-white bg-gradient-to-r from-fuchsia-500 to-indigo-500 hover:opacity-90">
                 ✅ Chaal ({{ my_required }})
               </button>
             </form>
             <form method="post" action="{% url 'fold' room_code=room_code %}">
               {% csrf_token %}
-              <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-red-500 to-rose-600 hover:opacity-90">
+              <button type="submit" data-sfx="fold" class="btn border-0 text-white bg-gradient-to-r from-red-500 to-rose-600 hover:opacity-90">
                 🚫 Fold
               </button>
             </form>
             {% if can_show %}
               <form method="post" action="{% url 'show' room_code=room_code %}">
                 {% csrf_token %}
-                <button type="submit" class="btn border-0 text-white bg-gradient-to-r from-amber-400 to-orange-500 hover:opacity-90">
+                <button type="submit" data-sfx="chip" class="btn border-0 text-white bg-gradient-to-r from-amber-400 to-orange-500 hover:opacity-90">
                   👀 Show
                 </button>
               </form>
