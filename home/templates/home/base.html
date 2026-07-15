@@ -281,9 +281,12 @@
       if (unlocked) return;
       unlocked = true;
 
+      // No confirmation blip here — every betting action is a full page
+      // reload, so the first gesture on a fresh page is often the same
+      // click that should trigger its own sound (chip/cardflip/fold).
+      // Playing clickSfx here caused it to double up with that sound.
       if (enabled()) {
         startAmbience();
-        safePlay(clickSfx);
       }
       render();
     }
