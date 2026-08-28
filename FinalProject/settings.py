@@ -49,6 +49,12 @@ INSTALLED_APPS = [
     'corsheaders',
 ]
 
+# Cross-origin API access for `expo start --web` during mobile dev (native
+# fetch from Expo Go isn't subject to CORS at all, so this only matters for
+# the web-preview path). Empty by default so nothing changes in prod unless
+# explicitly configured.
+CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
+
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",  
     'django.middleware.security.SecurityMiddleware',
@@ -140,6 +146,12 @@ SOCIAL_AUTH_AUTH0_SCOPE = [
     'profile',
     'email'
 ]
+
+# Mobile app's own Auth0 application (native login via expo-auth-session).
+# Separate client id so Auth0 can apply native-app settings (no client
+# secret, PKCE), but same tenant/domain as the web app above so a user
+# logging in from either client lands on the same Django account.
+SOCIAL_AUTH_AUTH0_MOBILE_KEY = os.environ.get('AUTH0_MOBILE_CLIENT_ID')
 
 LOGIN_URL = "/login/auth0"
 LOGIN_REDIRECT_URL = '/dashboard'

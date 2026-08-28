@@ -1,30 +1,25 @@
-from django.contrib.auth import authenticate
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework_simplejwt.tokens import RefreshToken
 
+from .avatars import AVATAR_CHOICES
 from .models import PlayerProfile
 from .serializers import PlayerProfileSerializer, UserMeSerializer
 
+# Mobile login is handled by auth0_token_api (home/api_auth_views.py) —
+# Auth0-created users have no usable Django password, so a username/password
+# login here would never work for them.
 
-@api_view(["POST"])
+
+@api_view(["GET"])
 @permission_classes([AllowAny])
-def login_api(request):
-    """
-    POST { "username": "", "password": "" }
-    Returns JWT for React Native.
-    """
-    username = request.data.get("username")
-    password = request.data.get("password")
-
-    user = authenticate(username=username, password=password)
-    if not user:
-        return Response({"detail": "Invalid credentials"}, status=status.HTTP_401_UNAUTHORIZED)
-
-    refresh = RefreshToken.for_user(user)
-    return Response({"refresh": str(refresh), "access": str(refresh.access_token)})
+def avatars_api(request):
+    """List the avatar choices (id/emoji/color) for the profile picker."""
+    return Response([
+        {"id": avatar_id, "emoji": emoji, "color": color}
+        for avatar_id, emoji, color in AVATAR_CHOICES
+    ])
 
 
 @api_view(["GET"])

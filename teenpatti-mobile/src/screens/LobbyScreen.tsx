@@ -1,0 +1,187 @@
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+
+import { createProfile, listAvatars, setActiveProfile } from "../api/auth";
+import { createRoom, joinRoom } from "../api/rooms";
+import type { Avatar } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import type { RootStackParamList } from "../navigation/types";
+import { theme } from "../theme";
+
+type Props = NativeStackScreenProps<RootStackParamList, "Lobby">;
+
+export default function LobbyScreen({ navigation }: Props) {
+  const { user, logout, refreshMe } = useAuth();
+  const [avatars, setAvatars] = useState<Avatar[]>([]);
+  const [nickname, setNickname] = useState("");
+  const [selectedAvatar, setSelectedAvatar] = useState<string | null>(null);
+  const [joinCode, setJoinCode] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    listAvatars().then(setAvatars).catch(() => {});
+  }, []);
+
+  const savingProfile = !user?.active_profile;
+
+  const handleSaveProfile = useCallback(async () => {
+    if (!nickname.trim() || !selectedAvatar) return;
+    setBusy(true);
+    try {
+      const profile = await createProfile(nickname.trim(), selectedAvatar);
+      await setActiveProfile(profile.id);
+      await refreshMe();
+    } catch (err) {
+      Alert.alert("Couldn't save profile", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [nickname, selectedAvatar, refreshMe]);
+
+  const handleCreate = useCallback(async () => {
+    setBusy(true);
+    try {
+      const room = await createRoom();
+      navigation.navigate("Room", { roomCode: room.room_code });
+    } catch (err) {
+      Alert.alert("Couldn't create room", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [navigation]);
+
+  const handleJoin = useCallback(async () => {
+    if (!joinCode.trim()) return;
+    setBusy(true);
+    try {
+      const room = await joinRoom(joinCode.trim());
+      navigation.navigate("Room", { roomCode: room.room_code });
+    } catch (err) {
+      Alert.alert("Couldn't join room", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [joinCode, navigation]);
+
+  if (savingProfile) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.title}>Pick your player</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Nickname"
+          placeholderTextColor={theme.textMuted}
+          value={nickname}
+          onChangeText={setNickname}
+          maxLength={30}
+        />
+        <FlatList
+          data={avatars}
+          horizontal
+          keyExtractor={(a) => a.id}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10, paddingVertical: 12 }}
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              onPress={() => setSelectedAvatar(item.id)}
+              style={[
+                styles.avatarChoice,
+                { borderColor: item.color },
+                selectedAvatar === item.id && { backgroundColor: item.color + "33" },
+              ]}
+            >
+              <Text style={{ fontSize: 28 }}>{item.emoji}</Text>
+            </TouchableOpacity>
+          )}
+        />
+        <TouchableOpacity
+          style={[styles.button, (busy || !nickname.trim() || !selectedAvatar) && styles.buttonDisabled]}
+          disabled={busy || !nickname.trim() || !selectedAvatar}
+          onPress={handleSaveProfile}
+        >
+          {busy ? <ActivityIndicator color={theme.text} /> : <Text style={styles.buttonText}>Continue</Text>}
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.title}>
+        {user?.active_profile?.nickname ? `Welcome, ${user.active_profile.nickname}` : "Lobby"}
+      </Text>
+
+      <TouchableOpacity style={styles.button} onPress={handleCreate} disabled={busy}>
+        <Text style={styles.buttonText}>➕ Create Room</Text>
+      </TouchableOpacity>
+
+      <View style={styles.joinRow}>
+        <TextInput
+          style={[styles.input, { flex: 1 }]}
+          placeholder="Room code"
+          placeholderTextColor={theme.textMuted}
+          value={joinCode}
+          onChangeText={setJoinCode}
+          autoCapitalize="none"
+        />
+        <TouchableOpacity style={styles.buttonSecondary} onPress={handleJoin} disabled={busy}>
+          <Text style={styles.buttonText}>Join</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity onPress={logout} style={{ marginTop: 24 }}>
+        <Text style={{ color: theme.textMuted }}>Log out</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.bg, padding: 24, justifyContent: "center", gap: 16 },
+  title: { fontSize: 24, fontWeight: "800", color: theme.text, textAlign: "center", marginBottom: 8 },
+  input: {
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.cardBorder,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    color: theme.text,
+  },
+  avatarChoice: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  button: {
+    backgroundColor: theme.accent,
+    paddingVertical: 14,
+    borderRadius: 16,
+    alignItems: "center",
+  },
+  buttonSecondary: {
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.cardBorder,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    justifyContent: "center",
+  },
+  buttonDisabled: { opacity: 0.5 },
+  buttonText: { color: theme.text, fontWeight: "700", fontSize: 16 },
+  joinRow: { flexDirection: "row", gap: 10 },
+});

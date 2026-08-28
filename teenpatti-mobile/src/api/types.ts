@@ -1,0 +1,81 @@
+// Mirrors home/serializers.py (PlayerSerializer, UserMeSerializer,
+// PlayerProfileSerializer) and the response shapes built in
+// home/api_game_views.py on the Django backend.
+
+export type Avatar = {
+  id: string;
+  emoji: string;
+  color: string;
+};
+
+export type PlayerProfile = {
+  id: number;
+  nickname: string;
+  avatar_model_id: string;
+  cosmetics: Record<string, unknown>;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Me = {
+  id: number;
+  username: string;
+  active_profile: PlayerProfile | null;
+};
+
+export type Player = {
+  id: number;
+  is_bot: boolean;
+  balance: number;
+  bet_amount: number;
+  has_seen: boolean;
+  is_folded: boolean;
+  display_name: string;
+  avatar_emoji: string;
+  avatar_color: string;
+  card_count: number;
+  // null while hidden — see the card-visibility rule in PlayerSerializer.
+  card: string[] | null;
+};
+
+export type Phase = "waiting" | "betting" | "reveal";
+
+export type RoomState = {
+  room_code: string;
+  phase: Phase;
+  current_player_id: number | null;
+  waiting_for_more_players: boolean;
+  player_count: number;
+  players: Player[];
+};
+
+export type BettingWaitingForReveal = {
+  phase: "reveal";
+  room_code: string;
+};
+
+export type BettingState = {
+  phase: "betting";
+  room_code: string;
+  current_stake: number;
+  is_my_turn: boolean;
+  my_required: number;
+  can_show: boolean;
+  pot: number;
+  current_player: Player;
+  turn_player: Player | null;
+  opponents: Player[];
+};
+
+export type BettingResponse = BettingState | BettingWaitingForReveal;
+
+export type RevealState = {
+  room_code: string;
+  phase: "reveal";
+  winner: Player;
+  players: Player[];
+  folded_ids: number[];
+  current_player_id: number | null;
+  evaluated: { player_id: number; rank: number; score: number }[];
+};

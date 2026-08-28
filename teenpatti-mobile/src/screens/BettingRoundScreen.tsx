@@ -1,0 +1,200 @@
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import React, { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+
+import { chaal, fold, getBettingState, seeCards, show } from "../api/betting";
+import type { BettingResponse, BettingState, Player } from "../api/types";
+import type { RootStackParamList } from "../navigation/types";
+import { theme } from "../theme";
+import { useRoomSocket } from "../ws/useRoomSocket";
+
+type Props = NativeStackScreenProps<RootStackParamList, "BettingRound">;
+
+function CardRow({ player, big }: { player: Player; big?: boolean }) {
+  const size = big ? 56 : 40;
+  if (player.card) {
+    return (
+      <View style={{ flexDirection: "row", gap: 4 }}>
+        {player.card.map((c, i) => (
+          <View key={i} style={[styles.card, { width: size * 0.7, height: size }]}>
+            <Text style={{ fontSize: big ? 16 : 12, fontWeight: "700" }}>{c}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  return (
+    <View style={{ flexDirection: "row", gap: 4 }}>
+      {Array.from({ length: player.card_count }).map((_, i) => (
+        <View key={i} style={[styles.cardBack, { width: size * 0.7, height: size }]} />
+      ))}
+    </View>
+  );
+}
+
+export default function BettingRoundScreen({ route, navigation }: Props) {
+  const { roomCode } = route.params;
+  const [state, setState] = useState<BettingState | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const applyResponse = useCallback(
+    (data: BettingResponse) => {
+      if (data.phase === "reveal") {
+        navigation.replace("FinalReveal", { roomCode });
+      } else {
+        setState(data);
+      }
+    },
+    [navigation, roomCode],
+  );
+
+  const refetch = useCallback(async () => {
+    applyResponse(await getBettingState(roomCode));
+  }, [roomCode, applyResponse]);
+
+  useEffect(() => {
+    refetch();
+  }, [refetch]);
+
+  useRoomSocket(roomCode, refetch);
+
+  const act = async (action: (code: string) => Promise<BettingResponse>) => {
+    setBusy(true);
+    try {
+      applyResponse(await action(roomCode));
+    } catch (err) {
+      Alert.alert("Action failed", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!state) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={theme.text} />
+      </View>
+    );
+  }
+
+  const me = state.current_player;
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.title}>Betting Round</Text>
+      <Text style={styles.subtitle}>
+        {state.is_my_turn ? "Your turn" : `Waiting on ${state.turn_player?.display_name ?? "a bot"}…`}
+        {"  ·  "}Stake {state.current_stake}
+      </Text>
+
+      <FlatList
+        data={state.opponents}
+        horizontal
+        keyExtractor={(p) => String(p.id)}
+        contentContainerStyle={{ gap: 12, paddingVertical: 16 }}
+        renderItem={({ item }) => (
+          <View
+            style={[
+              styles.opponentCard,
+              { borderColor: item.avatar_color },
+              item.id === state.turn_player?.id && !item.is_folded && styles.turnHighlight,
+            ]}
+          >
+            <Text style={{ fontSize: 22 }}>{item.avatar_emoji}</Text>
+            <Text style={styles.playerName}>{item.display_name}</Text>
+            <Text style={styles.playerBalance}>💰 {item.balance}</Text>
+            <CardRow player={item} />
+            <Text style={styles.badge}>
+              {item.is_folded ? "Folded" : item.has_seen ? "Seen" : "Blind"} · Bet {item.bet_amount}
+            </Text>
+          </View>
+        )}
+      />
+
+      <View style={styles.potBox}>
+        <Text style={styles.potLabel}>POT</Text>
+        <Text style={styles.potValue}>{state.pot}</Text>
+      </View>
+
+      <View style={styles.mySeat}>
+        <Text style={styles.playerName}>{me.display_name} (You) · 💰 {me.balance}</Text>
+        <CardRow player={me} big />
+      </View>
+
+      <View style={styles.actions}>
+        {me.is_folded ? (
+          <Text style={styles.waitingText}>You folded. Waiting for the round to end…</Text>
+        ) : (
+          <>
+            {!me.has_seen && (
+              <TouchableOpacity style={styles.buttonSee} onPress={() => act(seeCards)} disabled={busy}>
+                <Text style={styles.buttonText}>👁️ See Cards</Text>
+              </TouchableOpacity>
+            )}
+            {state.is_my_turn ? (
+              <View style={styles.actionRow}>
+                <TouchableOpacity style={styles.buttonChaal} onPress={() => act(chaal)} disabled={busy}>
+                  <Text style={styles.buttonText}>✅ Chaal {state.my_required}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.buttonFold} onPress={() => act(fold)} disabled={busy}>
+                  <Text style={styles.buttonText}>🚫 Pack</Text>
+                </TouchableOpacity>
+                {state.can_show && (
+                  <TouchableOpacity style={styles.buttonShow} onPress={() => act(show)} disabled={busy}>
+                    <Text style={styles.buttonText}>👀 Show</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : (
+              <Text style={styles.waitingText}>Waiting for your turn…</Text>
+            )}
+          </>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.bg, padding: 20 },
+  center: { flex: 1, backgroundColor: theme.bg, alignItems: "center", justifyContent: "center" },
+  title: { fontSize: 22, fontWeight: "800", color: theme.text, textAlign: "center", marginTop: 8 },
+  subtitle: { color: theme.textMuted, textAlign: "center", marginTop: 4 },
+  opponentCard: {
+    backgroundColor: theme.card,
+    borderWidth: 2,
+    borderRadius: 16,
+    padding: 12,
+    alignItems: "center",
+    gap: 4,
+    width: 140,
+  },
+  turnHighlight: { shadowColor: theme.amber, shadowOpacity: 0.8, shadowRadius: 8, elevation: 4 },
+  playerName: { color: theme.text, fontWeight: "700", fontSize: 13 },
+  playerBalance: { color: theme.amber, fontSize: 12 },
+  badge: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
+  potBox: { alignItems: "center", marginVertical: 8 },
+  potLabel: { color: theme.textMuted, fontSize: 11, letterSpacing: 1 },
+  potValue: { color: theme.amber, fontSize: 26, fontWeight: "800" },
+  mySeat: { alignItems: "center", gap: 8, marginTop: 8 },
+  card: {
+    backgroundColor: "#fff",
+    borderRadius: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cardBack: {
+    backgroundColor: "#334155",
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "#475569",
+  },
+  actions: { marginTop: 20, alignItems: "center", gap: 12 },
+  actionRow: { flexDirection: "row", gap: 10, flexWrap: "wrap", justifyContent: "center" },
+  waitingText: { color: theme.textMuted },
+  buttonSee: { backgroundColor: "#0ea5e9", paddingVertical: 12, paddingHorizontal: 20, borderRadius: 14 },
+  buttonChaal: { backgroundColor: theme.green, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
+  buttonFold: { backgroundColor: theme.red, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
+  buttonShow: { backgroundColor: theme.amber, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
+  buttonText: { color: "#fff", fontWeight: "700" },
+});

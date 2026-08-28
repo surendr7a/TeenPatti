@@ -1,50 +1,89 @@
-# Welcome to your Expo app 👋
+# Teen Patti — Mobile (Expo)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+React Native / Expo client for the same Django backend the web app
+(`../`) uses — same rooms, same rules, same Auth0 accounts. Talks to the
+JSON API in `home/api_*.py` (see the Django project's `home/urls.py` for
+the full route list).
 
-## Get started
+## One-time setup
 
-1. Install dependencies
+### 1. Create a second Auth0 application (mobile)
 
-   ```bash
-   npm install
-   ```
+The web app logs in via a server-side OAuth redirect (its own Auth0
+"Regular Web Application"). This app logs in natively on-device via
+`expo-auth-session`, which needs its **own** Auth0 application entry so
+Auth0 can apply native-app settings (no client secret, PKCE, a
+`teenpatti://` redirect URI instead of an https callback) — same tenant
+(same `AUTH0_DOMAIN`) as the web app, so logging in from either client
+lands on the same account.
 
-2. Start the app
+In the Auth0 dashboard, in the **same tenant** as the web app:
 
-   ```bash
-   npx expo start
-   ```
+1. Create a new Application → type **Native**.
+2. Under **Allowed Callback URLs** / **Allowed Logout URLs**, add:
+   `teenpatti://redirect`
+   (Add the Expo Go proxy URL too if you're testing in Expo Go rather
+   than a standalone/dev-client build: `https://auth.expo.io/@<your-expo-account>/teenpatti-mobile`.)
+3. Copy the new application's **Client ID**.
 
-In the output, you'll find options to open the app in a
+Put that Client ID in **two** places:
+- The backend's `../.env` → `AUTH0_MOBILE_CLIENT_ID=...`
+- This app's `.env` (copy from `.env.example`) → `EXPO_PUBLIC_AUTH0_MOBILE_CLIENT_ID=...`
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+### 2. Point the app at your backend
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+Copy `.env.example` to `.env` and fill in:
 
-## Get a fresh project
+- `EXPO_PUBLIC_AUTH0_DOMAIN` — same as the backend's `AUTH0_DOMAIN`.
+- `EXPO_PUBLIC_API_BASE_URL` / `EXPO_PUBLIC_WS_BASE_URL` — see below,
+  depends on how you're running things.
 
-When you're ready, run:
+## Running
 
 ```bash
-npm run reset-project
+npm install
+npx expo start
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Then either:
 
-## Learn more
+- **Web preview** (`npx expo start --web`, or press `w`) — fastest way
+  to sanity-check the screen flow from this machine. Point
+  `EXPO_PUBLIC_API_BASE_URL`/`EXPO_PUBLIC_WS_BASE_URL` at
+  `http://127.0.0.1:8000`/`ws://127.0.0.1:8000` (both servers on the
+  same machine, no CORS issue beyond what's already configured — see
+  `../.env`'s `CORS_ALLOWED_ORIGINS`). The Auth0 login popup still works
+  here via `expo-auth-session`'s web flow.
+- **Expo Go on a physical phone** (scan the QR code) — the phone is a
+  separate device on your network, so `127.0.0.1` won't reach your Mac.
+  Instead:
+  1. Find your Mac's LAN IP: `ipconfig getifaddr en0`
+  2. Set `EXPO_PUBLIC_API_BASE_URL=http://<that-ip>:8000/api` and
+     `EXPO_PUBLIC_WS_BASE_URL=ws://<that-ip>:8000` in this app's `.env`.
+  3. In the backend's `.env`, add that IP to `DJANGO_ALLOWED_HOSTS`.
+  4. Run the backend with `manage.py runserver 0.0.0.0:8000` (not the
+     default loopback-only bind) so it actually listens on that
+     interface.
+  5. Phone and Mac need to be on the same Wi-Fi network.
+- **iOS Simulator** (`npx expo start`, press `i`) — same-machine as the
+  Mac, so `127.0.0.1` works like the web preview.
 
-To learn more about developing your project with Expo, look at the following resources:
+## What's here
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```
+src/
+  api/       fetch wrapper (JWT attach + refresh-on-401), one module per
+             backend resource (auth, rooms, betting, reveal)
+  auth/      AuthContext (session/token state) + useAuth0Login (the
+             expo-auth-session PKCE flow against Auth0)
+  ws/        useRoomSocket — connects to the same ws/room/<code>/ the web
+             app uses; any message means "refetch", same as the web
+             client's location.reload() on socket message
+  screens/   Login, Lobby (create/join + avatar picker), Room (waiting
+             room), BettingRound, FinalReveal
+  navigation/RootNavigator — single stack, gated on auth state
+```
 
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+No React Query / cache library — live updates come from an explicit
+refetch triggered by the WebSocket ping, not from cache invalidation, so
+a caching library would fight the model rather than help.

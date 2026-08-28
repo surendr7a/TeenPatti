@@ -1,6 +1,20 @@
 from django.urls import path
 from . import views
-from .api_views import login_api, me_api, profiles_api, set_active_profile_api
+from .api_auth_views import auth0_token_api
+from .api_game_views import (
+    add_bot_api,
+    betting_state_api,
+    chaal_api,
+    create_room_api,
+    fold_api,
+    join_room_api,
+    reset_room_api,
+    reveal_api,
+    room_state_api,
+    see_cards_api,
+    show_api,
+)
+from .api_views import avatars_api, me_api, profiles_api, set_active_profile_api
 
 urlpatterns = [
     # ---- Web / Game routes (keep these) ----
@@ -28,8 +42,22 @@ urlpatterns = [
 
 
     # ---- Mobile API routes (React Native) ----
-    path("auth/login/", login_api),
+    path("auth/auth0-token/", auth0_token_api, name="auth0_token_api"),
     path("auth/me/", me_api),
+    path("avatars/", avatars_api, name="avatars_api"),
     path("profiles/", profiles_api),
     path("profiles/set-active/", set_active_profile_api),
+
+    # ---- Mobile game API (JSON, mirrors the web routes above) ----
+    path("rooms/create/", create_room_api, name="api_create_room"),
+    path("rooms/join/", join_room_api, name="api_join_room"),
+    path("rooms/<str:room_code>/", room_state_api, name="api_room_state"),
+    path("rooms/<str:room_code>/add-bot/", add_bot_api, name="api_add_bot"),
+    path("rooms/<str:room_code>/reset/", reset_room_api, name="api_reset_room"),
+    path("rooms/<str:room_code>/betting/", betting_state_api, name="api_betting_state"),
+    path("rooms/<str:room_code>/see/", see_cards_api, name="api_see_cards"),
+    path("rooms/<str:room_code>/chaal/", chaal_api, name="api_chaal"),
+    path("rooms/<str:room_code>/fold/", fold_api, name="api_fold"),
+    path("rooms/<str:room_code>/show/", show_api, name="api_show"),
+    path("rooms/<str:room_code>/reveal/", reveal_api, name="api_reveal"),
 ]
