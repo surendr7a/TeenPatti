@@ -26,6 +26,7 @@ export default function LobbyScreen({ navigation }: Props) {
   const [nickname, setNickname] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState("");
+  const [bootAmount, setBootAmount] = useState("20");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -49,16 +50,17 @@ export default function LobbyScreen({ navigation }: Props) {
   }, [nickname, selectedAvatar, refreshMe]);
 
   const handleCreate = useCallback(async () => {
+    const parsed = parseInt(bootAmount, 10);
     setBusy(true);
     try {
-      const room = await createRoom();
+      const room = await createRoom(Number.isFinite(parsed) ? parsed : undefined);
       navigation.navigate("Room", { roomCode: room.room_code });
     } catch (err) {
       Alert.alert("Couldn't create room", err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [navigation]);
+  }, [navigation, bootAmount]);
 
   const handleJoin = useCallback(async () => {
     if (!joinCode.trim()) return;
@@ -121,6 +123,15 @@ export default function LobbyScreen({ navigation }: Props) {
         {user?.active_profile?.nickname ? `Welcome, ${user.active_profile.nickname}` : "Lobby"}
       </Text>
 
+      <View style={styles.joinRow}>
+        <Text style={{ color: theme.textMuted }}>Starting stake</Text>
+        <TextInput
+          style={[styles.input, { width: 80 }]}
+          keyboardType="number-pad"
+          value={bootAmount}
+          onChangeText={setBootAmount}
+        />
+      </View>
       <TouchableOpacity style={styles.button} onPress={handleCreate} disabled={busy}>
         <Text style={styles.buttonText}>➕ Create Room</Text>
       </TouchableOpacity>

@@ -12,11 +12,18 @@ from django.shortcuts import get_object_or_404, redirect, render
 from social_django.utils import psa
 
 from .avatars import AVATAR_CHOICES, avatar_for
-from .game_logic import bot_decision, next_active_player_id, required_amount
+from .game_logic import (
+    bot_decision,
+    compute_side_pots,
+    next_active_player_id,
+    required_amount,
+    resolve_raise,
+    InvalidRaiseError,
+    validate_boot_amount,
+)
 from .models import GameHistory, GameRoom, Player, PlayerProfile
 from .utils import deal_cards, evaluate_hand
 
-MIN_BET = 20
 STARTING_BALANCE = 200
 MAX_PLAYERS = 3
 
@@ -96,11 +103,18 @@ def add_coins(request):
 
 
 def lobby(request):
+    boot_amount_error = None
     if request.method == "POST":
         if 'create' in request.POST:
-            room = GameRoom.objects.create(
-                room_code=str(uuid.uuid4())[:8], game_started=False)
-            return redirect('start_game', room_code=room.room_code)
+            try:
+                boot_amount = validate_boot_amount(request.POST.get("boot_amount"))
+            except ValueError as exc:
+                boot_amount_error = str(exc)
+            else:
+                room = GameRoom.objects.create(
+                    room_code=str(uuid.uuid4())[:8], game_started=False,
+                    boot_amount=boot_amount, current_stake=boot_amount)
+                return redirect('start_game', room_code=room.room_code)
         elif 'join' in request.POST:
             code = request.POST.get("room_code", "").strip()
             if code and GameRoom.objects.filter(room_code=code).exists():
@@ -113,7 +127,10 @@ def lobby(request):
         if current_profile:
             current_profile.avatar_emoji, _ = avatar_for(current_profile.avatar_model_id)
 
-    return render(request, "home/lobby.html", {"current_profile": current_profile})
+    return render(request, "home/lobby.html", {
+        "current_profile": current_profile,
+        "boot_amount_error": boot_amount_error,
+    })
 
 
 def _latest_balance(user, exclude_room=None):
@@ -182,11 +199,12 @@ def room(request, room_code):
                     player.card = hands[i]
                     player.has_seen = False
                     player.is_folded = False
+                    player.is_all_in = False
                     player.bet_amount = 0
                     player.save(update_fields=[
-                        "card", "has_seen", "is_folded", "bet_amount"])
+                        "card", "has_seen", "is_folded", "is_all_in", "bet_amount"])
                 room_locked.game_started = True
-                room_locked.current_stake = MIN_BET
+                room_locked.current_stake = room_locked.boot_amount
                 room_locked.turn_player = ordered_players[0]
                 room_locked.save(update_fields=[
                     "game_started", "current_stake", "turn_player"])
@@ -212,19 +230,27 @@ def _active_players(room):
 
 
 def _advance_turn(room):
-    """Move the turn to the next active player. Returns True if the round
-    is over (one or zero active players remain)."""
+    """Move the turn to the next player who can still act. Returns True if
+    the round is over: either fold-out (<=1 non-folded player left, who
+    may still need a showdown against all-in players) or nobody remains
+    who can take another action (everyone left is folded or all-in)."""
     ordered_ids = list(
         Player.objects.filter(room=room).order_by('id').values_list('id', flat=True))
     folded_ids = set(
         Player.objects.filter(room=room, is_folded=True).values_list('id', flat=True))
-    current_id = room.turn_player_id
-    next_id = next_active_player_id(ordered_ids, folded_ids, current_id)
 
     active_count = len(ordered_ids) - len(folded_ids)
     if active_count <= 1:
         return True
 
+    all_in_ids = set(
+        Player.objects.filter(room=room, is_all_in=True).values_list('id', flat=True))
+    actionable_skip = folded_ids | all_in_ids
+    actionable_count = len(ordered_ids) - len(actionable_skip)
+    if actionable_count <= 1:
+        return True
+
+    next_id = next_active_player_id(ordered_ids, actionable_skip, room.turn_player_id)
     room.turn_player_id = next_id
     room.save(update_fields=["turn_player"])
     return False
@@ -253,7 +279,8 @@ def _run_bot_turns(room_code):
             pay = min(required, bot.balance)
             bot.balance -= pay
             bot.bet_amount += pay
-            bot.save(update_fields=["has_seen", "balance", "bet_amount"])
+            bot.is_all_in = bot.balance == 0
+            bot.save(update_fields=["has_seen", "balance", "bet_amount", "is_all_in"])
 
         _notify_room(room_code, "bot_acted")
 
@@ -275,17 +302,22 @@ def betting_round(request, room_code):
         return redirect('final_reveal', room_code=room_code)
 
     active = _active_players(room)
-    if len(active) <= 1:
-        # The round already ended (fold-out) but hasn't been settled yet —
-        # settlement only happens inside final_reveal itself. Without this,
-        # a client that reloads here (e.g. via the WebSocket "reveal" push
-        # racing ahead of the acting request's own redirect) gets stuck
-        # staring at a dead turn_player that will never act again.
+    actionable = [p for p in active if not p.is_all_in]
+    if len(active) <= 1 or len(actionable) <= 1:
+        # The round already ended (fold-out, or everyone left is all-in)
+        # but hasn't been settled yet — settlement only happens inside
+        # final_reveal itself. Without this, a client that reloads here
+        # (e.g. via the WebSocket "reveal" push racing ahead of the acting
+        # request's own redirect) gets stuck staring at a dead turn_player
+        # that will never act again.
         return redirect('final_reveal', room_code=room_code)
 
-    is_my_turn = room.turn_player_id == current_player.id and not current_player.is_folded
+    is_my_turn = (room.turn_player_id == current_player.id
+                  and not current_player.is_folded and not current_player.is_all_in)
     my_required = required_amount(room.current_stake, current_player.has_seen)
     can_show = is_my_turn and len(active) == 2
+    min_raise_to = room.current_stake * 2
+    can_raise = is_my_turn and current_player.balance > my_required
 
     players = _attach_avatars(list(players), request.user)
     current_player = next(p for p in players if p.id == current_player.id)
@@ -302,6 +334,8 @@ def betting_round(request, room_code):
         "is_my_turn": is_my_turn,
         "my_required": my_required,
         "can_show": can_show,
+        "min_raise_to": min_raise_to,
+        "can_raise": can_raise,
         "pot": sum(p.bet_amount for p in players),
     })
 
@@ -329,14 +363,63 @@ def chaal(request, room_code):
             player = (Player.objects.select_for_update()
                       .filter(room=room, user=request.user).first())
 
-            if (player and not player.is_folded
+            if (player and not player.is_folded and not player.is_all_in
                     and room_locked.turn_player_id == player.id):
                 required = required_amount(room_locked.current_stake, player.has_seen)
                 pay = min(required, player.balance)
                 player.balance -= pay
                 player.bet_amount += pay
-                player.save(update_fields=["balance", "bet_amount"])
+                player.is_all_in = player.balance == 0
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
                 _notify_room(room_code, "chaal")
+
+                round_over = _advance_turn(room_locked)
+                if round_over:
+                    _notify_room(room_code, "reveal")
+                    return redirect('final_reveal', room_code=room_code)
+
+        if _run_bot_turns(room_code):
+            return redirect('final_reveal', room_code=room_code)
+
+    return redirect('betting_round', room_code=room_code)
+
+
+@login_required
+def raise_bet(request, room_code):
+    """Bet more than the minimum required to stay in -- new_stake becomes
+    the new room.current_stake, so it also raises what everyone else has
+    to pay from now on. See game_logic.resolve_raise. Same control flow
+    as chaal, just with a different amount-resolution function; bots never
+    raise (see _run_bot_turns), only chaal/fold."""
+    room = get_object_or_404(GameRoom, room_code=room_code)
+
+    if request.method == "POST" and room.game_started:
+        try:
+            new_stake = int(request.POST.get("new_stake", ""))
+        except (TypeError, ValueError):
+            return redirect('betting_round', room_code=room_code)
+
+        with transaction.atomic():
+            room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
+            player = (Player.objects.select_for_update()
+                      .filter(room=room, user=request.user).first())
+
+            if (player and not player.is_folded and not player.is_all_in
+                    and room_locked.turn_player_id == player.id):
+                try:
+                    pay, resulting_stake, is_all_in = resolve_raise(
+                        room_locked.current_stake, player.has_seen,
+                        new_stake, player.balance)
+                except InvalidRaiseError:
+                    return redirect('betting_round', room_code=room_code)
+
+                player.balance -= pay
+                player.bet_amount += pay
+                player.is_all_in = is_all_in
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
+                room_locked.current_stake = resulting_stake
+                room_locked.save(update_fields=["current_stake"])
+                _notify_room(room_code, "raise")
 
                 round_over = _advance_turn(room_locked)
                 if round_over:
@@ -359,7 +442,7 @@ def fold(request, room_code):
             player = (Player.objects.select_for_update()
                       .filter(room=room, user=request.user).first())
 
-            if (player and not player.is_folded
+            if (player and not player.is_folded and not player.is_all_in
                     and room_locked.turn_player_id == player.id):
                 player.is_folded = True
                 player.save(update_fields=["is_folded"])
@@ -387,13 +470,15 @@ def show(request, room_code):
                       .filter(room=room, user=request.user).first())
             active = _active_players(room_locked)
 
-            if (player and not player.is_folded and len(active) == 2
+            if (player and not player.is_folded and not player.is_all_in
+                    and len(active) == 2
                     and room_locked.turn_player_id == player.id):
                 required = required_amount(room_locked.current_stake, player.has_seen)
                 pay = min(required, player.balance)
                 player.balance -= pay
                 player.bet_amount += pay
-                player.save(update_fields=["balance", "bet_amount"])
+                player.is_all_in = player.balance == 0
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
                 _notify_room(room_code, "show")
                 return redirect('final_reveal', room_code=room_code)
 
@@ -410,11 +495,12 @@ def reset_score(request, room_code):
         p.card = []
         p.has_seen = False
         p.is_folded = False
+        p.is_all_in = False
         p.bet_amount = 0
         p.save()
 
     room.game_started = False
-    room.current_stake = MIN_BET
+    room.current_stake = room.boot_amount
     room.turn_player = None
     room.save(update_fields=["game_started", "current_stake", "turn_player"])
     _notify_room(room_code, "reset")
@@ -452,7 +538,23 @@ def final_reveal(request, room_code):
     if not evaluated:
         return redirect('lobby')
 
-    winner_player, *_ = max(evaluated, key=lambda x: (-x[1], x[2]))
+    # Split the pot into layers so a player who went all-in for less than
+    # others staked can only win the portion they actually funded (see
+    # game_logic.compute_side_pots). rank_key mirrors the tuple the old
+    # single-winner max() used: (-category_rank, tiebreak_list), higher
+    # wins; folded players get None since they're never eligible.
+    rank_by_id = {p.id: (-rank_num, card_vals) for p, rank_num, card_vals in evaluated}
+    entries = [(p.id, p.bet_amount, p.is_folded, rank_by_id.get(p.id)) for p in players]
+    payouts = compute_side_pots(entries)
+    all_in_ids = {p.id for p in players if p.is_all_in}
+
+    # Kept for backward compat with anything reading GameHistory.winner —
+    # whoever won the largest single payout, ties to the lowest player id.
+    # No longer authoritative once a hand has side pots; see payouts.
+    max_payout = max(payouts.values())
+    winner_player = min(
+        (p for p in players if payouts.get(p.id, 0) == max_payout),
+        key=lambda p: p.id)
 
     # Settle exactly once per round. Previously this ran on every page
     # refresh, re-adding scores each time.
@@ -460,34 +562,53 @@ def final_reveal(request, room_code):
         with transaction.atomic():
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             if room_locked.game_started:
-                pot = sum(p.bet_amount for p in players)
                 for p, rank_num, card_vals in evaluated:
                     p.score = sum(card_vals)
                     p.total_score += p.score
-                winner_player.balance += pot
 
-                GameHistory.objects.create(room=room, winner=winner_player)
+                GameHistory.objects.create(
+                    room=room, winner=winner_player, payouts=payouts)
 
+                # Deliberately NOT resetting bet_amount/has_seen/is_folded/
+                # is_all_in here -- the next deal (see room()/_maybe_deal)
+                # already resets all of that when a new hand actually
+                # starts. Doing it here too would make a second fetch of
+                # this same page (e.g. a slow client, or someone hitting
+                # refresh) recompute payouts from already-zeroed data and
+                # show an empty/wrong result even though the real payout
+                # already happened correctly.
                 for p in players:
-                    p.bet_amount = 0
-                    p.has_seen = False
-                    p.is_folded = False
-                    p.save()
+                    p.balance += payouts.get(p.id, 0)
+                    p.save(update_fields=["balance", "score", "total_score"])
 
                 room_locked.game_started = False
-                room_locked.current_stake = MIN_BET
+                room_locked.current_stake = room_locked.boot_amount
                 room_locked.turn_player = None
                 room_locked.save(update_fields=[
                     "game_started", "current_stake", "turn_player"])
                 room.game_started = False
         _notify_room(room.room_code, "settled")
 
+    # Annotate each player with their payout for easy template access,
+    # same pattern _attach_avatars already uses for display_name etc.
+    for p in players:
+        p.payout_amount = payouts.get(p.id, 0)
+    winner_ids = {p.id for p in players if p.payout_amount > 0}
+
+    payout_list = sorted(
+        ({"player": p, "amount": p.payout_amount} for p in players
+         if p.payout_amount > 0),
+        key=lambda x: -x["amount"])
+
     return render(request, "home/final_reveal.html", {
         "players": players,
         "winner": winner_player,
+        "winner_ids": winner_ids,
+        "payouts": payout_list,
         "room_code": room.room_code,
         "evaluated": evaluated,
         "folded_ids": folded_ids,
+        "all_in_ids": all_in_ids,
         "current_player": next(
             (p for p in players if p.user_id == request.user.id), None),
     })

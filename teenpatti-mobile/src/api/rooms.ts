@@ -1,8 +1,11 @@
 import { apiFetch } from "./client";
 import type { RoomState } from "./types";
 
-export function createRoom() {
-  return apiFetch<RoomState>("/rooms/create/", { method: "POST" });
+export function createRoom(bootAmount?: number) {
+  return apiFetch<RoomState>("/rooms/create/", {
+    method: "POST",
+    body: bootAmount !== undefined ? { boot_amount: bootAmount } : undefined,
+  });
 }
 
 export function joinRoom(roomCode: string) {

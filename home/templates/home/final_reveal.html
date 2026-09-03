@@ -31,7 +31,7 @@
     <ul class="space-y-5">
       {% for p in players %}
       <li class="result-row">
-        {% if p == winner %}
+        {% if p.id in winner_ids %}
         <!-- WINNER: extra glow + animated shimmer border -->
         <div class="rounded-2xl p-[2px]
                     bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-500
@@ -50,8 +50,11 @@
 
                 <span class="mt-2 text-sm font-semibold text-center">
                   {{ p.display_name }}
-                  <span class="text-yellow-300 font-bold">🏆 Winner</span>
+                  <span class="text-yellow-300 font-bold">🏆 Won {{ p.payout_amount }}</span>
                 </span>
+                {% if p.id in all_in_ids %}
+                  <span class="mt-1 px-2 py-0.5 text-xs rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20">All-in</span>
+                {% endif %}
               </div>
 
               <!-- Cards -->
@@ -94,6 +97,8 @@
               </span>
               {% if p.id in folded_ids %}
                 <span class="mt-1 px-2 py-0.5 text-xs rounded-full bg-red-500/15 text-red-300 border border-red-500/20">Folded</span>
+              {% elif p.id in all_in_ids %}
+                <span class="mt-1 px-2 py-0.5 text-xs rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/20">All-in</span>
               {% endif %}
             </div>
 
@@ -122,13 +127,18 @@
       {% endfor %}
     </ul>
 
-    <!-- Winner line -->
+    <!-- Winner line(s) -- more than one when the hand split into side pots -->
     <div class="mt-8 text-center">
       <h3 class="inline-block px-5 py-3 rounded-xl bg-white/5 border border-white/10">
-        <span class="font-bold text-white/80">🏆 Winner:</span>
-        <span class="font-extrabold bg-gradient-to-r from-amber-300 via-pink-400 to-indigo-300 text-transparent bg-clip-text">
-          {{ winner.avatar_emoji }} {{ winner.display_name }}{% if winner.user == request.user %} (You){% endif %}
+        <span class="font-bold text-white/80">
+          {% if payouts|length > 1 %}🏆 Winners:{% else %}🏆 Winner:{% endif %}
         </span>
+        {% for w in payouts %}
+          <span class="font-extrabold bg-gradient-to-r from-amber-300 via-pink-400 to-indigo-300 text-transparent bg-clip-text">
+            {{ w.player.avatar_emoji }} {{ w.player.display_name }}{% if w.player.user == request.user %} (You){% endif %}
+            <span class="text-amber-300 font-semibold">+{{ w.amount }}</span>
+          </span>{% if not forloop.last %}<span class="text-white/40 mx-1">·</span>{% endif %}
+        {% endfor %}
       </h3>
     </div>
 
@@ -160,9 +170,9 @@
 </div>
 
 {% comment %}
-Confetti ONLY when the winner is the current user.
+Confetti ONLY when the current user won a share of the pot.
 {% endcomment %}
-{% if not winner.is_bot and winner.user == request.user %}
+{% if current_player.id in winner_ids %}
 <script>document.body.dataset.sfxWin = "1";</script>
 {% endif %}
 

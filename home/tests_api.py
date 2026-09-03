@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import GameRoom, Player
+from .views import _advance_turn
 
 
 AUTH0_TEST_DOMAIN = "test-tenant.auth0.com"
@@ -120,6 +121,37 @@ class RoomLifecycleApiTests(GameApiTestCase):
         for p in Player.objects.filter(room=room):
             self.assertEqual(len(p.card), 3)
 
+    def test_custom_boot_amount_used_for_deal_and_reset(self):
+        alice, alice_client = self._auth_client("iris")
+        resp = alice_client.post("/api/rooms/create/", {"boot_amount": 50}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        room_code = resp.data["room_code"]
+        self.assertEqual(resp.data["boot_amount"], 50)
+
+        alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+        resp = alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+        self.assertEqual(resp.data["phase"], "betting")
+        room = GameRoom.objects.get(room_code=room_code)
+        self.assertEqual(room.current_stake, 50)
+
+        # Play the hand out, then confirm reset resets to the room's boot
+        # amount, not the global default.
+        for _ in range(50):
+            state = alice_client.get(f"/api/rooms/{room_code}/betting/").data
+            if state["phase"] == "reveal":
+                break
+            if state["is_my_turn"]:
+                alice_client.post(f"/api/rooms/{room_code}/fold/")
+        alice_client.get(f"/api/rooms/{room_code}/reveal/")
+        resp = alice_client.post(f"/api/rooms/{room_code}/reset/")
+        room.refresh_from_db()
+        self.assertEqual(room.current_stake, 50)
+
+    def test_invalid_boot_amount_rejected(self):
+        _, client = self._auth_client("jack")
+        resp = client.post("/api/rooms/create/", {"boot_amount": 5}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
     def test_join_unknown_room_404(self):
         _, client = self._auth_client("nobody")
         resp = client.post("/api/rooms/join/", {"room_code": "doesnotexist"}, format="json")
@@ -183,6 +215,94 @@ class BettingRoundApiTests(GameApiTestCase):
         for p in resp1.data["players"]:
             self.assertIsNotNone(p["card"])
 
+    def test_side_pot_settlement_stable_across_repeated_reveal(self):
+        """Simulates a side-pot scenario by setting differing bet_amount
+        contributions directly (the raise/all-in endpoints land in a later
+        build step) -- isolates and verifies the settlement wiring itself:
+        the low contributor can only win the layer they funded, and
+        calling reveal twice must not change ANY player's balance."""
+        user, client, room_code = self._room_full_of_bots("erin")
+        room = GameRoom.objects.get(room_code=room_code)
+        players = list(Player.objects.filter(room=room).order_by('id'))
+        self.assertEqual(len(players), 3)
+
+        # Smallest contributor has the unbeatable hand -- should win only
+        # the layer everyone funded, not the extra the other two staked.
+        players[0].card = ['A♠', 'A♥', 'A♦']  # trail
+        players[0].bet_amount = 60
+        players[0].is_folded = False
+        players[0].save()
+
+        players[1].card = ['2♠', '7♥', 'J♦']  # high card
+        players[1].bet_amount = 100
+        players[1].is_folded = False
+        players[1].save()
+
+        players[2].card = ['3♠', '8♥', 'K♦']  # high card, beats players[1]
+        players[2].bet_amount = 100
+        players[2].is_folded = False
+        players[2].save()
+
+        resp1 = client.get(f"/api/rooms/{room_code}/reveal/")
+        self.assertEqual(resp1.status_code, 200, resp1.data)
+        payouts_by_id = {p["player_id"]: p["amount"] for p in resp1.data["payouts"]}
+
+        # Layer 1 (0-60, all 3 contributed): 60*3=180 -> best hand (trail).
+        # Layer 2 (60-100, players 1&2 only): 40*2=80 -> better high card.
+        self.assertEqual(payouts_by_id.get(players[0].id), 180)
+        self.assertEqual(payouts_by_id.get(players[2].id), 80)
+        self.assertEqual(payouts_by_id.get(players[1].id, 0), 0)
+        self.assertEqual(sum(payouts_by_id.values()), 260)  # 60+100+100
+
+        balances_after_first = {
+            p.id: Player.objects.get(pk=p.id).balance for p in players}
+
+        resp2 = client.get(f"/api/rooms/{room_code}/reveal/")
+        self.assertEqual(resp2.status_code, 200, resp2.data)
+        balances_after_second = {
+            p.id: Player.objects.get(pk=p.id).balance for p in players}
+
+        self.assertEqual(balances_after_first, balances_after_second)
+
+        # Regression: settlement used to zero bet_amount/is_folded/is_all_in
+        # as part of "resetting for the next hand," which made a SECOND
+        # fetch of this same page recompute payouts from already-zeroed
+        # data and show an empty result -- even though the real payout had
+        # already happened correctly. The response itself, not just the
+        # DB balances, must stay identical across repeat calls.
+        payouts_by_id_2 = {p["player_id"]: p["amount"] for p in resp2.data["payouts"]}
+        self.assertEqual(payouts_by_id, payouts_by_id_2)
+        self.assertEqual(resp1.data["winner"]["id"], resp2.data["winner"]["id"])
+
+    def test_raise_updates_current_stake_for_downstream_players(self):
+        user, client, room_code = self._room_full_of_bots("gina")
+        room = GameRoom.objects.get(room_code=room_code)
+        self.assertEqual(room.current_stake, 20)
+
+        state = client.get(f"/api/rooms/{room_code}/betting/").data
+        self.assertTrue(state["is_my_turn"])
+        self.assertEqual(state["min_raise_to"], 40)
+
+        resp = client.post(f"/api/rooms/{room_code}/raise/",
+                            {"new_stake": 40}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        room.refresh_from_db()
+        self.assertEqual(room.current_stake, 40)
+
+        # A fresh fetch (not the raise response itself) must show the
+        # raised stake too -- proves it's read from shared room state, not
+        # cached on the raiser's own request.
+        state2 = client.get(f"/api/rooms/{room_code}/betting/").data
+        if state2["phase"] == "betting":
+            self.assertEqual(state2["current_stake"], 40)
+
+    def test_raise_below_minimum_rejected(self):
+        user, client, room_code = self._room_full_of_bots("hank")
+        resp = client.post(f"/api/rooms/{room_code}/raise/",
+                            {"new_stake": 30}, format="json")  # min is 40
+        self.assertEqual(resp.status_code, 400)
+
     def test_reset_after_reveal_clears_bots_like_web_flow(self):
         user, client, room_code = self._room_full_of_bots("dave")
         for _ in range(50):
@@ -198,6 +318,63 @@ class BettingRoundApiTests(GameApiTestCase):
         # Mirrors views.start_game clearing stale bots on a non-started room.
         self.assertEqual(resp.data["player_count"], 1)
         self.assertEqual(resp.data["phase"], "waiting")
+
+
+class AdvanceTurnAllInTests(TestCase):
+    """Direct tests of _advance_turn's all-in-aware skip logic (imported
+    from home.views, shared by both the web and API layers) -- avoids
+    fighting bot randomness through HTTP by setting up player state
+    directly."""
+
+    def test_all_in_player_is_skipped_but_hand_continues(self):
+        room = GameRoom.objects.create(
+            room_code="allin1", game_started=True, current_stake=20)
+        p1 = Player.objects.create(room=room, is_bot=True, card=['A♠', 'A♥', 'A♦'],
+                                    balance=200)
+        p2 = Player.objects.create(room=room, is_bot=True, card=['2♠', '7♥', 'J♦'],
+                                    balance=0, is_all_in=True, bet_amount=40)
+        p3 = Player.objects.create(room=room, is_bot=True, card=['3♠', '8♥', 'K♦'],
+                                    balance=200)
+        room.turn_player = p1
+        room.save(update_fields=["turn_player"])
+
+        round_over = _advance_turn(room)
+
+        self.assertFalse(round_over)
+        room.refresh_from_db()
+        self.assertEqual(room.turn_player_id, p3.id)  # p2 (all-in) skipped
+
+    def test_hand_ends_when_only_one_player_can_still_act(self):
+        room = GameRoom.objects.create(
+            room_code="allin2", game_started=True, current_stake=20)
+        p1 = Player.objects.create(room=room, is_bot=True, card=['A♠', 'A♥', 'A♦'],
+                                    balance=200)
+        Player.objects.create(room=room, is_bot=True, card=['2♠', '7♥', 'J♦'],
+                               balance=0, is_all_in=True, bet_amount=40)
+        Player.objects.create(room=room, is_bot=True, card=['3♠', '8♥', 'K♦'],
+                               balance=0, is_all_in=True, bet_amount=40)
+        room.turn_player = p1
+        room.save(update_fields=["turn_player"])
+
+        round_over = _advance_turn(room)
+
+        self.assertTrue(round_over)  # only p1 can still act -> showdown
+
+    def test_fold_out_still_ends_hand_even_with_an_all_in_player(self):
+        """The <=1-non-folded-player fold-out check must still fire even
+        though it's now checked alongside the all-in check."""
+        room = GameRoom.objects.create(
+            room_code="allin3", game_started=True, current_stake=20)
+        p1 = Player.objects.create(room=room, is_bot=True, card=['A♠', 'A♥', 'A♦'],
+                                    balance=200)
+        Player.objects.create(room=room, is_bot=True, card=['2♠', '7♥', 'J♦'],
+                               balance=0, is_all_in=True, bet_amount=40)
+        Player.objects.create(room=room, is_bot=True, card=['3♠', '8♥', 'K♦'],
+                               is_folded=True)
+        room.turn_player = p1
+        room.save(update_fields=["turn_player"])
+
+        self.assertTrue(_advance_turn(room))
 
 
 class AvatarsApiTests(GameApiTestCase):

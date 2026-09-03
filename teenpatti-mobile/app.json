@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "teenpatti-mobile",
+    "name": "Teen Patti",
     "slug": "teenpatti-mobile",
     "scheme": "teenpatti",
     "version": "1.0.0",
@@ -8,9 +8,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.surendrasunar.teenpatti"
     },
     "android": {
+      "package": "com.surendrasunar.teenpatti",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -25,6 +27,12 @@
     "plugins": [
       "expo-secure-store",
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "63ff8f96-628a-44eb-95ca-7882fc798b5a"
+      }
+    },
+    "owner": "suren.7a"
   }
 }

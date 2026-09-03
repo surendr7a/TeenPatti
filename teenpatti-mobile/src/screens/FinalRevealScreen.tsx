@@ -50,7 +50,8 @@ export default function FinalRevealScreen({ route, navigation }: Props) {
         keyExtractor={(p) => String(p.id)}
         contentContainerStyle={{ gap: 10, marginVertical: 16 }}
         renderItem={({ item }) => {
-          const isWinner = item.id === state.winner.id;
+          const payout = state.payouts.find((p) => p.player_id === item.id)?.amount ?? 0;
+          const isWinner = payout > 0;
           return (
             <View
               style={[
@@ -62,8 +63,9 @@ export default function FinalRevealScreen({ route, navigation }: Props) {
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                 <Text style={{ fontSize: 24 }}>{item.avatar_emoji}</Text>
                 <Text style={styles.playerName}>
-                  {item.display_name} {isWinner ? "🏆" : ""}
+                  {item.display_name} {isWinner ? `🏆 Won ${payout}` : ""}
                 </Text>
+                {item.is_all_in && <Text style={styles.allInBadge}>All-in</Text>}
               </View>
               <Text style={styles.cardsText}>{item.card?.join("  ") ?? "—"}</Text>
               <View style={styles.statsRow}>
@@ -77,7 +79,13 @@ export default function FinalRevealScreen({ route, navigation }: Props) {
         }}
       />
 
-      <Text style={styles.winnerBanner}>🏆 Winner: {state.winner.display_name}</Text>
+      <Text style={styles.winnerBanner}>
+        {state.payouts.length > 1 ? "🏆 Winners: " : "🏆 Winner: "}
+        {state.payouts.map((p) => {
+          const player = state.players.find((pl) => pl.id === p.player_id);
+          return `${player?.display_name ?? "?"} (+${p.amount})`;
+        }).join("  ·  ")}
+      </Text>
 
       <View style={styles.actionRow}>
         <TouchableOpacity style={styles.buttonPrimary} onPress={handlePlayAgain} disabled={busy}>
@@ -112,6 +120,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   winnerCard: { borderColor: theme.amber, borderWidth: 2, backgroundColor: "#3a2e0f" },
+  allInBadge: {
+    color: "#c084fc",
+    fontSize: 11,
+    borderWidth: 1,
+    borderColor: "#a855f733",
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
   playerName: { color: theme.text, fontWeight: "700", fontSize: 15 },
   cardsText: { color: theme.text, fontSize: 14 },
   statsRow: { flexDirection: "row", justifyContent: "space-between" },

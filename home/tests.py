@@ -1,6 +1,14 @@
 from django.test import SimpleTestCase
 
-from .game_logic import bot_decision, next_active_player_id, required_amount
+from .game_logic import (
+    InvalidRaiseError,
+    bot_decision,
+    compute_side_pots,
+    next_active_player_id,
+    required_amount,
+    resolve_raise,
+    validate_boot_amount,
+)
 from .utils import deal_cards, evaluate_hand, generate_deck
 
 TRAIL, PURE_SEQ, SEQ, FLUSH, PAIR, HIGH = 1, 2, 3, 4, 5, 6
@@ -152,3 +160,100 @@ class BotDecisionTests(SimpleTestCase):
     def test_pair_calls_within_quarter_balance(self):
         self.assertEqual(bot_decision(rank_num=5, balance=100, required=25),
                           "chaal")
+
+
+class ResolveRaiseTests(SimpleTestCase):
+
+    def test_raise_below_minimum_rejected(self):
+        with self.assertRaises(InvalidRaiseError):
+            resolve_raise(current_stake=20, has_seen=False, new_stake=30, balance=200)
+
+    def test_full_raise_deducts_full_amount(self):
+        pay, stake, all_in = resolve_raise(
+            current_stake=20, has_seen=False, new_stake=40, balance=200)
+        self.assertEqual((pay, stake, all_in), (40, 40, False))
+
+    def test_seen_raise_pays_double(self):
+        pay, stake, all_in = resolve_raise(
+            current_stake=20, has_seen=True, new_stake=40, balance=200)
+        self.assertEqual((pay, stake, all_in), (80, 40, False))
+
+    def test_raise_using_exact_balance_is_all_in(self):
+        pay, stake, all_in = resolve_raise(
+            current_stake=20, has_seen=False, new_stake=40, balance=40)
+        self.assertEqual((pay, stake, all_in), (40, 40, True))
+
+    def test_insufficient_balance_goes_all_in_for_less(self):
+        pay, stake, all_in = resolve_raise(
+            current_stake=20, has_seen=False, new_stake=40, balance=30)
+        self.assertEqual((pay, stake, all_in), (30, 30, True))
+
+    def test_seen_insufficient_balance_scales_down(self):
+        pay, stake, all_in = resolve_raise(
+            current_stake=20, has_seen=True, new_stake=40, balance=50)
+        self.assertEqual((pay, stake, all_in), (50, 25, True))
+
+    def test_balance_too_small_to_constitute_a_raise_rejected(self):
+        """Should call or fold instead -- not raise for less than the
+        current stake."""
+        with self.assertRaises(InvalidRaiseError):
+            resolve_raise(current_stake=20, has_seen=False, new_stake=40, balance=15)
+
+    def test_zero_balance_rejected(self):
+        with self.assertRaises(InvalidRaiseError):
+            resolve_raise(current_stake=20, has_seen=False, new_stake=40, balance=0)
+
+
+class ComputeSidePotsTests(SimpleTestCase):
+
+    def test_single_winner_gets_whole_pot(self):
+        entries = [(1, 100, False, (1,)), (2, 100, False, (0,))]
+        self.assertEqual(compute_side_pots(entries), {1: 200, 2: 0})
+
+    def test_folded_player_contributes_but_cannot_win(self):
+        entries = [(1, 100, True, None), (2, 100, False, (1,))]
+        self.assertEqual(compute_side_pots(entries), {1: 0, 2: 200})
+
+    def test_side_pot_isolates_all_in_player_from_later_action(self):
+        """P1 goes all-in for 100 with the best hand; P2 and P3 keep
+        betting up to 250. P1 can only win the 300 everyone contributed up
+        to their all-in point, not the extra 300 P2/P3 wagered past it."""
+        entries = [
+            (1, 100, False, (3,)),  # best hand, all-in early
+            (2, 250, False, (2,)),
+            (3, 250, False, (1,)),
+        ]
+        payouts = compute_side_pots(entries)
+        self.assertEqual(payouts, {1: 300, 2: 300, 3: 0})
+        self.assertEqual(sum(payouts.values()), sum(e[1] for e in entries))
+
+    def test_tied_winners_split_layer_leftover_to_lowest_id(self):
+        entries = [(1, 101, False, (5,)), (2, 101, False, (5,)), (3, 101, False, (2,))]
+        payouts = compute_side_pots(entries)
+        self.assertEqual(payouts, {1: 152, 2: 151, 3: 0})
+        self.assertEqual(sum(payouts.values()), sum(e[1] for e in entries))
+
+    def test_empty_entries_returns_empty_dict(self):
+        self.assertEqual(compute_side_pots([]), {})
+
+
+class ValidateBootAmountTests(SimpleTestCase):
+
+    def test_blank_or_none_returns_default(self):
+        self.assertEqual(validate_boot_amount(""), 20)
+        self.assertEqual(validate_boot_amount(None), 20)
+
+    def test_valid_value_returned_as_int(self):
+        self.assertEqual(validate_boot_amount("50"), 50)
+
+    def test_below_minimum_rejected(self):
+        with self.assertRaises(ValueError):
+            validate_boot_amount("5")
+
+    def test_above_maximum_rejected(self):
+        with self.assertRaises(ValueError):
+            validate_boot_amount("500")
+
+    def test_non_numeric_rejected(self):
+        with self.assertRaises(ValueError):
+            validate_boot_amount("abc")

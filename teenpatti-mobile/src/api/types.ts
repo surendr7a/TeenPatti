@@ -31,6 +31,7 @@ export type Player = {
   bet_amount: number;
   has_seen: boolean;
   is_folded: boolean;
+  is_all_in: boolean;
   display_name: string;
   avatar_emoji: string;
   avatar_color: string;
@@ -47,6 +48,7 @@ export type RoomState = {
   current_player_id: number | null;
   waiting_for_more_players: boolean;
   player_count: number;
+  boot_amount: number;
   players: Player[];
 };
 
@@ -62,6 +64,8 @@ export type BettingState = {
   is_my_turn: boolean;
   my_required: number;
   can_show: boolean;
+  min_raise_to: number;
+  can_raise: boolean;
   pot: number;
   current_player: Player;
   turn_player: Player | null;
@@ -70,10 +74,13 @@ export type BettingState = {
 
 export type BettingResponse = BettingState | BettingWaitingForReveal;
 
+export type Payout = { player_id: number; amount: number };
+
 export type RevealState = {
   room_code: string;
   phase: "reveal";
   winner: Player;
+  payouts: Payout[];
   players: Player[];
   folded_ids: number[];
   current_player_id: number | null;

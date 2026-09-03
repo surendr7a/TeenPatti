@@ -21,13 +21,18 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from .game_logic import required_amount
+from .game_logic import (
+    InvalidRaiseError,
+    compute_side_pots,
+    required_amount,
+    resolve_raise,
+    validate_boot_amount,
+)
 from .models import GameHistory, GameRoom, Player
 from .serializers import PlayerSerializer
 from .utils import deal_cards, evaluate_hand
 from .views import (
     MAX_PLAYERS,
-    MIN_BET,
     _active_players,
     _advance_turn,
     _attach_avatars,
@@ -80,11 +85,12 @@ def _maybe_deal(room, players):
                 player.card = hands[i]
                 player.has_seen = False
                 player.is_folded = False
+                player.is_all_in = False
                 player.bet_amount = 0
                 player.save(update_fields=[
-                    "card", "has_seen", "is_folded", "bet_amount"])
+                    "card", "has_seen", "is_folded", "is_all_in", "bet_amount"])
             room_locked.game_started = True
-            room_locked.current_stake = MIN_BET
+            room_locked.current_stake = room_locked.boot_amount
             room_locked.turn_player = ordered_players[0]
             room_locked.save(update_fields=[
                 "game_started", "current_stake", "turn_player"])
@@ -113,6 +119,7 @@ def _room_payload(room, current_player, user):
         "current_player_id": viewer_id,
         "waiting_for_more_players": len(players) < MAX_PLAYERS,
         "player_count": len(players),
+        "boot_amount": room.boot_amount,
         "players": PlayerSerializer(
             players, many=True, context={"viewer_player_id": viewer_id}).data,
     }
@@ -120,8 +127,14 @@ def _room_payload(room, current_player, user):
 
 @api_view(["POST"])
 def create_room_api(request):
+    try:
+        boot_amount = validate_boot_amount(request.data.get("boot_amount"))
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     room = GameRoom.objects.create(
-        room_code=str(uuid.uuid4())[:8], game_started=False)
+        room_code=str(uuid.uuid4())[:8], game_started=False,
+        boot_amount=boot_amount, current_stake=boot_amount)
     players, current_player = _start_game_side_effects(room, request.user)
     _maybe_deal(room, players)
     return Response(
@@ -169,11 +182,12 @@ def reset_room_api(request, room_code):
         p.card = []
         p.has_seen = False
         p.is_folded = False
+        p.is_all_in = False
         p.bet_amount = 0
         p.save()
 
     room.game_started = False
-    room.current_stake = MIN_BET
+    room.current_stake = room.boot_amount
     room.turn_player = None
     room.save(update_fields=["game_started", "current_stake", "turn_player"])
     _notify_room(room_code, "reset")
@@ -196,12 +210,16 @@ def _betting_payload(room, user):
         return {"phase": "reveal", "room_code": room.room_code}
 
     active = _active_players(room)
-    if len(active) <= 1:
+    actionable = [p for p in active if not p.is_all_in]
+    if len(active) <= 1 or len(actionable) <= 1:
         return {"phase": "reveal", "room_code": room.room_code}
 
-    is_my_turn = room.turn_player_id == current_player.id and not current_player.is_folded
+    is_my_turn = (room.turn_player_id == current_player.id
+                  and not current_player.is_folded and not current_player.is_all_in)
     my_required = required_amount(room.current_stake, current_player.has_seen)
     can_show = is_my_turn and len(active) == 2
+    min_raise_to = room.current_stake * 2
+    can_raise = is_my_turn and current_player.balance > my_required
 
     players_list = _attach_avatars(list(players), user)
     viewer = next(p for p in players_list if p.id == current_player.id)
@@ -216,6 +234,8 @@ def _betting_payload(room, user):
         "is_my_turn": is_my_turn,
         "my_required": my_required,
         "can_show": can_show,
+        "min_raise_to": min_raise_to,
+        "can_raise": can_raise,
         "pot": sum(p.bet_amount for p in players_list),
         "current_player": PlayerSerializer(viewer, context=ctx).data,
         "turn_player": PlayerSerializer(turn_player, context=ctx).data if turn_player else None,
@@ -256,14 +276,56 @@ def chaal_api(request, room_code):
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             player = (Player.objects.select_for_update()
                       .filter(room=room, user=request.user).first())
-            if (player and not player.is_folded
+            if (player and not player.is_folded and not player.is_all_in
                     and room_locked.turn_player_id == player.id):
                 required = required_amount(room_locked.current_stake, player.has_seen)
                 pay = min(required, player.balance)
                 player.balance -= pay
                 player.bet_amount += pay
-                player.save(update_fields=["balance", "bet_amount"])
+                player.is_all_in = player.balance == 0
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
                 _notify_room(room_code, "chaal")
+                if _advance_turn(room_locked):
+                    _notify_room(room_code, "reveal")
+                    ended_by_me = True
+        if not ended_by_me:
+            _run_bot_turns(room_code)
+    return _betting_response(room, request.user)
+
+
+@api_view(["POST"])
+def raise_api(request, room_code):
+    """Mirrors views.raise_bet exactly -- see its docstring."""
+    room = _get_room_or_404(room_code)
+    if room.game_started:
+        try:
+            new_stake = int(request.data.get("new_stake"))
+        except (TypeError, ValueError):
+            return Response({"detail": "new_stake must be an integer"},
+                             status=status.HTTP_400_BAD_REQUEST)
+
+        ended_by_me = False
+        with transaction.atomic():
+            room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
+            player = (Player.objects.select_for_update()
+                      .filter(room=room, user=request.user).first())
+            if (player and not player.is_folded and not player.is_all_in
+                    and room_locked.turn_player_id == player.id):
+                try:
+                    pay, resulting_stake, is_all_in = resolve_raise(
+                        room_locked.current_stake, player.has_seen,
+                        new_stake, player.balance)
+                except InvalidRaiseError as exc:
+                    return Response({"detail": str(exc)},
+                                     status=status.HTTP_400_BAD_REQUEST)
+
+                player.balance -= pay
+                player.bet_amount += pay
+                player.is_all_in = is_all_in
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
+                room_locked.current_stake = resulting_stake
+                room_locked.save(update_fields=["current_stake"])
+                _notify_room(room_code, "raise")
                 if _advance_turn(room_locked):
                     _notify_room(room_code, "reveal")
                     ended_by_me = True
@@ -281,7 +343,7 @@ def fold_api(request, room_code):
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             player = (Player.objects.select_for_update()
                       .filter(room=room, user=request.user).first())
-            if (player and not player.is_folded
+            if (player and not player.is_folded and not player.is_all_in
                     and room_locked.turn_player_id == player.id):
                 player.is_folded = True
                 player.save(update_fields=["is_folded"])
@@ -304,13 +366,15 @@ def show_api(request, room_code):
             player = (Player.objects.select_for_update()
                       .filter(room=room, user=request.user).first())
             active = _active_players(room_locked)
-            if (player and not player.is_folded and len(active) == 2
+            if (player and not player.is_folded and not player.is_all_in
+                    and len(active) == 2
                     and room_locked.turn_player_id == player.id):
                 required = required_amount(room_locked.current_stake, player.has_seen)
                 pay = min(required, player.balance)
                 player.balance -= pay
                 player.bet_amount += pay
-                player.save(update_fields=["balance", "bet_amount"])
+                player.is_all_in = player.balance == 0
+                player.save(update_fields=["balance", "bet_amount", "is_all_in"])
                 _notify_room(room_code, "show")
                 revealed = True
     if revealed:
@@ -337,7 +401,17 @@ def reveal_api(request, room_code):
         return Response({"detail": "No completed round to reveal"},
                          status=status.HTTP_404_NOT_FOUND)
 
-    winner_player, *_ = max(evaluated, key=lambda x: (-x[1], x[2]))
+    # Split the pot into layers so a player who went all-in for less than
+    # others staked can only win the portion they actually funded (see
+    # game_logic.compute_side_pots) — mirrors views.final_reveal exactly.
+    rank_by_id = {p.id: (-rank_num, card_vals) for p, rank_num, card_vals in evaluated}
+    entries = [(p.id, p.bet_amount, p.is_folded, rank_by_id.get(p.id)) for p in players]
+    payouts = compute_side_pots(entries)
+
+    max_payout = max(payouts.values())
+    winner_player = min(
+        (p for p in players if payouts.get(p.id, 0) == max_payout),
+        key=lambda p: p.id)
 
     # Settle exactly once per round — same double-checked locking as
     # views.final_reveal, so revisiting/refetching this endpoint after
@@ -346,22 +420,23 @@ def reveal_api(request, room_code):
         with transaction.atomic():
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             if room_locked.game_started:
-                pot = sum(p.bet_amount for p in players)
                 for p, rank_num, card_vals in evaluated:
                     p.score = sum(card_vals)
                     p.total_score += p.score
-                winner_player.balance += pot
 
-                GameHistory.objects.create(room=room, winner=winner_player)
+                GameHistory.objects.create(
+                    room=room, winner=winner_player, payouts=payouts)
 
+                # Deliberately NOT resetting bet_amount/has_seen/is_folded/
+                # is_all_in here -- see the matching comment in
+                # views.final_reveal for why (the next deal already resets
+                # them; doing it here too breaks repeat fetches of reveal).
                 for p in players:
-                    p.bet_amount = 0
-                    p.has_seen = False
-                    p.is_folded = False
-                    p.save()
+                    p.balance += payouts.get(p.id, 0)
+                    p.save(update_fields=["balance", "score", "total_score"])
 
                 room_locked.game_started = False
-                room_locked.current_stake = MIN_BET
+                room_locked.current_stake = room_locked.boot_amount
                 room_locked.turn_player = None
                 room_locked.save(update_fields=[
                     "game_started", "current_stake", "turn_player"])
@@ -370,10 +445,15 @@ def reveal_api(request, room_code):
 
     current_player = next((p for p in players if p.user_id == request.user.id), None)
     ctx = {"reveal_all": True}
+    payout_list = sorted(
+        ({"player_id": p.id, "amount": payouts.get(p.id, 0)} for p in players
+         if payouts.get(p.id, 0) > 0),
+        key=lambda x: -x["amount"])
     return Response({
         "room_code": room.room_code,
         "phase": "reveal",
         "winner": PlayerSerializer(winner_player, context=ctx).data,
+        "payouts": payout_list,
         "players": PlayerSerializer(players, many=True, context=ctx).data,
         "folded_ids": folded_ids,
         "current_player_id": current_player.id if current_player else None,

@@ -1,8 +1,17 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
 
-import { chaal, fold, getBettingState, seeCards, show } from "../api/betting";
+import { chaal, fold, getBettingState, raiseBet, seeCards, show } from "../api/betting";
 import type { BettingResponse, BettingState, Player } from "../api/types";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
@@ -69,6 +78,24 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
     }
   };
 
+  const [raiseInput, setRaiseInput] = useState("");
+  useEffect(() => {
+    if (state?.phase === "betting") setRaiseInput(String(state.min_raise_to));
+  }, [state?.phase === "betting" ? state.min_raise_to : null]);
+
+  const handleRaise = async () => {
+    const newStake = parseInt(raiseInput, 10);
+    if (!Number.isFinite(newStake)) return;
+    setBusy(true);
+    try {
+      applyResponse(await raiseBet(roomCode, newStake));
+    } catch (err) {
+      Alert.alert("Raise failed", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!state) {
     return (
       <View style={styles.center}>
@@ -105,7 +132,8 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
             <Text style={styles.playerBalance}>💰 {item.balance}</Text>
             <CardRow player={item} />
             <Text style={styles.badge}>
-              {item.is_folded ? "Folded" : item.has_seen ? "Seen" : "Blind"} · Bet {item.bet_amount}
+              {item.is_folded ? "Folded" : item.is_all_in ? "All-in" : item.has_seen ? "Seen" : "Blind"}
+              {"  ·  Bet "}{item.bet_amount}
             </Text>
           </View>
         )}
@@ -124,6 +152,10 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
       <View style={styles.actions}>
         {me.is_folded ? (
           <Text style={styles.waitingText}>You folded. Waiting for the round to end…</Text>
+        ) : me.is_all_in ? (
+          <Text style={[styles.waitingText, { color: "#c084fc" }]}>
+            You're all-in. Waiting for the round to end…
+          </Text>
         ) : (
           <>
             {!me.has_seen && (
@@ -132,19 +164,34 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
               </TouchableOpacity>
             )}
             {state.is_my_turn ? (
-              <View style={styles.actionRow}>
-                <TouchableOpacity style={styles.buttonChaal} onPress={() => act(chaal)} disabled={busy}>
-                  <Text style={styles.buttonText}>✅ Chaal {state.my_required}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.buttonFold} onPress={() => act(fold)} disabled={busy}>
-                  <Text style={styles.buttonText}>🚫 Pack</Text>
-                </TouchableOpacity>
-                {state.can_show && (
-                  <TouchableOpacity style={styles.buttonShow} onPress={() => act(show)} disabled={busy}>
-                    <Text style={styles.buttonText}>👀 Show</Text>
+              <>
+                <View style={styles.actionRow}>
+                  <TouchableOpacity style={styles.buttonChaal} onPress={() => act(chaal)} disabled={busy}>
+                    <Text style={styles.buttonText}>✅ Chaal {state.my_required}</Text>
                   </TouchableOpacity>
+                  <TouchableOpacity style={styles.buttonFold} onPress={() => act(fold)} disabled={busy}>
+                    <Text style={styles.buttonText}>🚫 Pack</Text>
+                  </TouchableOpacity>
+                  {state.can_show && (
+                    <TouchableOpacity style={styles.buttonShow} onPress={() => act(show)} disabled={busy}>
+                      <Text style={styles.buttonText}>👀 Show</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {state.can_raise && (
+                  <View style={styles.actionRow}>
+                    <TextInput
+                      style={styles.raiseInput}
+                      keyboardType="number-pad"
+                      value={raiseInput}
+                      onChangeText={setRaiseInput}
+                    />
+                    <TouchableOpacity style={styles.buttonRaise} onPress={handleRaise} disabled={busy}>
+                      <Text style={styles.buttonText}>💰 Raise</Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
-              </View>
+              </>
             ) : (
               <Text style={styles.waitingText}>Waiting for your turn…</Text>
             )}
@@ -196,5 +243,17 @@ const styles = StyleSheet.create({
   buttonChaal: { backgroundColor: theme.green, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
   buttonFold: { backgroundColor: theme.red, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
   buttonShow: { backgroundColor: theme.amber, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
+  buttonRaise: { backgroundColor: "#a855f7", paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
+  raiseInput: {
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.cardBorder,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: theme.text,
+    width: 90,
+    textAlign: "center",
+  },
   buttonText: { color: "#fff", fontWeight: "700" },
 });

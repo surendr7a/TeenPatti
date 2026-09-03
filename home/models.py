@@ -14,6 +14,10 @@ class GameRoom(models.Model):
         "Player", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="+")
 
+    # The stake current_stake resets to at the start of each hand. Separate
+    # from current_stake, which fluctuates mid-hand via raises.
+    boot_amount = models.IntegerField(default=20)
+
     def __str__(self):
         return self.room_code
 
@@ -31,10 +35,15 @@ class Player(models.Model):
     # Betting-round status.
     has_seen = models.BooleanField(default=False)
     is_folded = models.BooleanField(default=False)
+    is_all_in = models.BooleanField(default=False)
 
 class GameHistory(models.Model):
     room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
+    # Player with the single largest payout (kept for backward compat with
+    # any existing reader) — no longer authoritative once a hand has side
+    # pots; see payouts for the full split.
     winner = models.ForeignKey(Player, on_delete=models.SET_NULL, null=True)
+    payouts = models.JSONField(default=dict, blank=True)  # {player_id: amount}
     played_at = models.DateTimeField(auto_now_add=True)
 
 class PlayerProfile(models.Model):

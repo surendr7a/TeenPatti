@@ -27,8 +27,21 @@
 
     <section class="card">
       <h2>Create a Game Room</h2>
-      <form method="post">
+      <form method="post" class="join-form">
         {% csrf_token %}
+        <label for="boot_amount">Starting stake</label>
+        <input
+          type="number"
+          id="boot_amount"
+          name="boot_amount"
+          min="10"
+          max="200"
+          value="20"
+          class="input"
+        />
+        {% if boot_amount_error %}
+          <p style="color:#f87171; margin: 0.25rem 0;">{{ boot_amount_error }}</p>
+        {% endif %}
         <button type="submit" name="create" class="btn btn-primary">
           Create New Game Room
         </button>
