@@ -76,6 +76,7 @@
     flex-direction: column;
     align-items: center;
   }
+
 </style>
 
 <div class="casino-floor min-h-screen text-white -m-6 p-6 rounded-3xl">
@@ -99,7 +100,7 @@
     <!-- Felt table: opponents + pot -->
     <div class="felt-table mt-16">
       {% for p in opponents %}
-        <div class="seat {% if forloop.first %}seat-top-left{% else %}seat-top-right{% endif %}">
+        <div class="seat {% if forloop.first %}seat-top-left{% else %}seat-top-right{% endif %}" data-player-id="{{ p.id }}">
           <div class="avatar-ring {% if p.id == room.turn_player_id and not p.is_folded %}turn turn-glow{% endif %}"
                style="background: {{ p.avatar_color }}33; border-color: {{ p.avatar_color }};">
             {{ p.avatar_emoji }}
@@ -142,7 +143,7 @@
     </div>
 
     <!-- My seat: normal document flow, pulled up to touch the table rim -->
-    <div class="my-seat">
+    <div class="my-seat" data-player-id="{{ current_player.id }}">
       <div class="avatar-ring {% if is_my_turn %}turn turn-glow{% endif %}"
            style="background: {{ current_player.avatar_color }}33; border-color: {{ current_player.avatar_color }};">
         {{ current_player.avatar_emoji }}
@@ -158,6 +159,16 @@
           {% endfor %}
         {% endif %}
       </div>
+    </div>
+
+    <!-- Reactions -->
+    <div class="flex flex-wrap items-center justify-center gap-2 mt-4" id="emote-picker">
+      {% for emote_id, emoji in emotes %}
+        <button type="button" data-emote-id="{{ emote_id }}"
+                class="emote-btn w-9 h-9 rounded-full bg-white/5 border border-white/10 text-lg hover:bg-white/15">
+          {{ emoji }}
+        </button>
+      {% endfor %}
     </div>
 
     <!-- My actions -->
@@ -235,10 +246,22 @@
 </div>
 
 <script>
+const TP_ROOM_CODE = "{{ room_code }}";
+const TP_EMOTES = {
+  {% for emote_id, emoji in emotes %}"{{ emote_id }}": "{{ emoji }}"{% if not forloop.last %},{% endif %}{% endfor %}
+};
+
 (() => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
-  socket.onmessage = () => location.reload();
+  socket.onmessage = (msg) => {
+    const data = JSON.parse(msg.data);
+    if (data.event === "reaction") {
+      tpShowFloatingEmote(data.player_id, TP_EMOTES[data.emote_id] || "");
+      return;
+    }
+    location.reload();
+  };
   socket.onclose = () => setTimeout(() => location.reload(), 5000);
 })();
 

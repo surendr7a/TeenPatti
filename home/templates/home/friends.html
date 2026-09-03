@@ -1,0 +1,71 @@
+{% extends "home/base.html" %}
+{% block title %}Friends | Teen Patti{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-6">
+  <h1 class="text-2xl font-bold">Friends</h1>
+
+  <section class="rounded-2xl bg-white/5 border border-white/10 p-5">
+    <h2 class="text-lg font-semibold mb-2">Your friend code</h2>
+    <p class="text-sm opacity-70 mb-2">Share this with someone so they can add you.</p>
+    <div class="inline-block px-4 py-2 rounded-xl bg-black/30 border border-white/10 font-mono text-xl tracking-widest">
+      {{ my_code }}
+    </div>
+  </section>
+
+  <section class="rounded-2xl bg-white/5 border border-white/10 p-5">
+    <h2 class="text-lg font-semibold mb-2">Add a friend</h2>
+    <form method="post" class="flex gap-2">
+      {% csrf_token %}
+      <input type="text" name="code" placeholder="Enter their friend code" required
+             class="input input-bordered flex-1 bg-black/30 text-white" />
+      <button type="submit" name="add_by_code" class="btn btn-primary">Add</button>
+    </form>
+    {% if error %}
+      <p class="text-red-400 text-sm mt-2">{{ error }}</p>
+    {% endif %}
+  </section>
+
+  {% if incoming_requests %}
+  <section class="rounded-2xl bg-white/5 border border-white/10 p-5">
+    <h2 class="text-lg font-semibold mb-3">Pending requests</h2>
+    <ul class="space-y-2">
+      {% for r in incoming_requests %}
+        <li class="flex items-center justify-between bg-black/20 rounded-xl px-4 py-2">
+          <span class="flex items-center gap-2">
+            <span class="text-xl">{{ r.avatar_emoji }}</span>
+            {{ r.nickname }}
+          </span>
+          <span class="flex gap-2">
+            <form method="post" action="{% url 'respond_to_friend_request' r.id 'accept' %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-success">Accept</button>
+            </form>
+            <form method="post" action="{% url 'respond_to_friend_request' r.id 'decline' %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline">Decline</button>
+            </form>
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="rounded-2xl bg-white/5 border border-white/10 p-5">
+    <h2 class="text-lg font-semibold mb-3">Your friends</h2>
+    {% if friends %}
+      <ul class="space-y-2">
+        {% for f in friends %}
+          <li class="flex items-center gap-2 bg-black/20 rounded-xl px-4 py-2">
+            <span class="text-xl">{{ f.avatar_emoji }}</span>
+            {{ f.nickname }}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="opacity-70 text-sm">No friends yet — share your code above.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

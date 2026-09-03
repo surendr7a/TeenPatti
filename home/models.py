@@ -64,3 +64,47 @@ class PlayerProfile(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.nickname}"
+
+
+class FriendCode(models.Model):
+    """A short, shareable code identifying an account, so people can add
+    each other as friends without any username/nickname directory (see
+    home/friends_views.py). Created lazily on first request, one per user."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="friend_code")
+    # Always set explicitly at creation (str(uuid.uuid4())[:8], same as
+    # GameRoom.room_code) -- no model-level default, since a full uuid4()
+    # would overflow this 8-char field.
+    code = models.CharField(max_length=8, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.code
+
+
+class FriendRequest(models.Model):
+    PENDING, ACCEPTED, DECLINED = "pending", "accepted", "declined"
+
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sent_friend_requests")
+    to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="received_friend_requests")
+    status = models.CharField(max_length=10, default=PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("from_user", "to_user")]
+
+    def __str__(self):
+        return f"{self.from_user.username} -> {self.to_user.username} ({self.status})"
+
+
+class RoomInvite(models.Model):
+    """An in-app pending invite a friend sees next time they open the
+    Lobby, rather than the inviter having to share the room code
+    themselves outside the app."""
+    room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
+    from_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="sent_invites")
+    to_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="received_invites")
+    created_at = models.DateTimeField(auto_now_add=True)
+    consumed = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.from_user.username} invited {self.to_user.username} to {self.room.room_code}"

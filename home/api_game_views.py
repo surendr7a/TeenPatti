@@ -15,12 +15,15 @@ so a JSON client can switch screens off data instead of redirects.
 
 import uuid
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from .emotes import EMOTE_IDS
+from .friends_views import accepted_friend_ids, friend_display
 from .game_logic import (
     InvalidRaiseError,
     compute_side_pots,
@@ -113,6 +116,12 @@ def _room_payload(room, current_player, user):
     players = _attach_avatars(
         list(Player.objects.filter(room=room).order_by('id')), user)
     viewer_id = current_player.id if current_player else None
+    already_in_room = {p.user_id for p in players if p.user_id}
+    invitable_friends = [
+        {"user_id": u.id, **friend_display(u)}
+        for u in User.objects.filter(pk__in=accepted_friend_ids(user))
+        if u.id not in already_in_room
+    ]
     return {
         "room_code": room.room_code,
         "phase": _room_phase(room),
@@ -122,6 +131,7 @@ def _room_payload(room, current_player, user):
         "boot_amount": room.boot_amount,
         "players": PlayerSerializer(
             players, many=True, context={"viewer_player_id": viewer_id}).data,
+        "invitable_friends": invitable_friends,
     }
 
 
@@ -254,6 +264,22 @@ def _betting_response(room, user):
 def betting_state_api(request, room_code):
     room = _get_room_or_404(room_code)
     return _betting_response(room, request.user)
+
+
+@api_view(["POST"])
+def react_api(request, room_code):
+    """Mirrors views.react -- see its docstring."""
+    room = _get_room_or_404(room_code)
+    emote_id = request.data.get("emote_id")
+    if emote_id not in EMOTE_IDS:
+        return Response({"detail": "unknown emote_id"}, status=status.HTTP_400_BAD_REQUEST)
+
+    player = Player.objects.filter(room=room, user=request.user).first()
+    if not player:
+        return Response({"detail": "Not a player in this room"}, status=status.HTTP_403_FORBIDDEN)
+
+    _notify_room(room_code, "reaction", data={"player_id": player.id, "emote_id": emote_id})
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["POST"])

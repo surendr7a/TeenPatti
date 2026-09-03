@@ -110,6 +110,24 @@
         animation: none !important;
       }
     }
+
+    /* -------- Floating emote reactions (room.html / betting_round.html) -------- */
+    .floating-emote {
+      position: fixed;
+      font-size: 2rem;
+      pointer-events: none;
+      z-index: 9999;
+      animation: tp-float-up 1.6s ease-out forwards;
+    }
+    @keyframes tp-float-up {
+      0%   { opacity: 0; transform: translate(-50%, 0) scale(0.6); }
+      15%  { opacity: 1; transform: translate(-50%, -10px) scale(1.1); }
+      75%  { opacity: 1; transform: translate(-50%, -50px) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -70px) scale(0.9); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .floating-emote { animation: none !important; }
+    }
   </style>
 </head>
 
@@ -146,6 +164,7 @@
       {% if request.user.is_authenticated %}
         <span class="hidden sm:inline ml-2 mr-2 opacity-80">Hello, {{ request.user.username }}</span>
         <a href="{% url 'lobby' %}" class="btn btn-sm btn-secondary">Lobby</a>
+        <a href="{% url 'friends' %}" class="btn btn-sm btn-secondary">👥 Friends</a>
         <a href="{% url 'logout' %}?next=/" class="btn btn-sm btn-outline">Logout</a>
       {% else %}
         <a href="{% url 'social:begin' 'auth0' %}" class="btn btn-sm btn-primary">
@@ -164,6 +183,46 @@
       {% block content %}{% endblock %}
     </div>
   </main>
+
+  <!-- Reaction helpers, shared by room.html / betting_round.html -->
+  <script>
+  function tpGetCookie(name) {
+    const match = document.cookie.match(new RegExp("(^|; )" + name + "=([^;]*)"));
+    return match ? decodeURIComponent(match[2]) : null;
+  }
+
+  function tpShowFloatingEmote(playerId, emoji) {
+    if (!emoji) return;
+    const seat = document.querySelector(`[data-player-id="${playerId}"]`);
+    const anchor = seat ? seat.querySelector(".avatar-ring") : null;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const el = document.createElement("div");
+    el.className = "floating-emote";
+    el.textContent = emoji;
+    el.style.left = (rect.left + rect.width / 2) + "px";
+    el.style.top = rect.top + "px";
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1600);
+  }
+
+  function tpSendReaction(roomCode, emoteId) {
+    fetch(`/betting/${roomCode}/react/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-CSRFToken": tpGetCookie("csrftoken"),
+      },
+      body: `emote_id=${encodeURIComponent(emoteId)}`,
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".emote-btn").forEach((btn) => {
+      btn.addEventListener("click", () => tpSendReaction(TP_ROOM_CODE, btn.dataset.emoteId));
+    });
+  });
+  </script>
 
   <!-- Sound engine (Tap-to-enable, Safari friendly) -->
   <script>

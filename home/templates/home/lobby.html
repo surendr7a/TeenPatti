@@ -23,7 +23,23 @@
         <p>You haven't picked a character yet.</p>
       {% endif %}
       <a href="{% url 'choose_avatar' %}" class="btn btn-secondary">🎭 Choose Your Character</a>
+      <a href="{% url 'friends' %}" class="btn btn-secondary">👥 Friends</a>
     </section>
+
+    {% if invites %}
+    <section class="card">
+      <h2>Invites</h2>
+      {% for inv in invites %}
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
+          <span>{{ inv.avatar_emoji }} {{ inv.nickname }} invited you to room {{ inv.room_code }}</span>
+          <form method="post" action="{% url 'accept_invite' inv.id %}" style="display:inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary">Join</button>
+          </form>
+        </div>
+      {% endfor %}
+    </section>
+    {% endif %}
 
     <section class="card">
       <h2>Create a Game Room</h2>

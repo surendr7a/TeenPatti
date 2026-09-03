@@ -6,12 +6,15 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth import logout as django_logout
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from social_django.utils import psa
 
 from .avatars import AVATAR_CHOICES, avatar_for
+from .emotes import EMOTE_CHOICES, EMOTE_IDS
+from .friends_views import accepted_friend_ids, friend_display, pending_invites_for
 from .game_logic import (
     bot_decision,
     compute_side_pots,
@@ -72,15 +75,17 @@ def choose_avatar(request):
     })
 
 
-def _notify_room(room_code, event="update"):
+def _notify_room(room_code, event="update", data=None):
     """Push a lightweight event to everyone connected to this room via
     WebSocket (see home/consumers.py) so other players see changes without
-    polling."""
+    polling. `data` is optional small extra payload (e.g. a reaction's
+    emote/player) — most events still just carry a bare event name, which
+    clients treat as "something changed, go refetch"."""
     layer = get_channel_layer()
     if layer is None:
         return
     async_to_sync(layer.group_send)(
-        f"room_{room_code}", {"type": "room.update", "event": event})
+        f"room_{room_code}", {"type": "room.update", "event": event, "data": data or {}})
 
 
 def home(request):
@@ -121,15 +126,21 @@ def lobby(request):
                 return redirect('start_game', room_code=code)
 
     current_profile = None
+    invites = []
     if request.user.is_authenticated:
         current_profile = PlayerProfile.objects.filter(
             user=request.user, is_active=True).first()
         if current_profile:
             current_profile.avatar_emoji, _ = avatar_for(current_profile.avatar_model_id)
+        invites = [
+            {"id": inv.id, "room_code": inv.room.room_code, **friend_display(inv.from_user)}
+            for inv in pending_invites_for(request.user)
+        ]
 
     return render(request, "home/lobby.html", {
         "current_profile": current_profile,
         "boot_amount_error": boot_amount_error,
+        "invites": invites,
     })
 
 
@@ -214,6 +225,13 @@ def room(request, room_code):
             _run_bot_turns(room_code)
             return redirect('betting_round', room_code=room.room_code)
 
+    already_in_room = {p.user_id for p in players if p.user_id}
+    invitable_friends = [
+        {"user_id": u.id, **friend_display(u)}
+        for u in User.objects.filter(pk__in=accepted_friend_ids(request.user))
+        if u.id not in already_in_room
+    ]
+
     players = _attach_avatars(list(players), request.user)
 
     return render(request, "home/room.html", {
@@ -222,6 +240,8 @@ def room(request, room_code):
         "current_player": current_player,
         "waiting_for_more_players": waiting_for_more_players,
         "player_count": len(players),
+        "emotes": EMOTE_CHOICES,
+        "invitable_friends": invitable_friends,
     })
 
 
@@ -337,7 +357,31 @@ def betting_round(request, room_code):
         "min_raise_to": min_raise_to,
         "can_raise": can_raise,
         "pot": sum(p.bet_amount for p in players),
+        "emotes": EMOTE_CHOICES,
     })
+
+
+@login_required
+def react(request, room_code):
+    """Send an ephemeral emote reaction to everyone else in the room.
+    Not persisted -- just relayed over the WebSocket (see _notify_room /
+    home/consumers.py). Called via fetch() from the template's emote
+    picker, not a <form> submit, so the sender's own page doesn't reload
+    for what's meant to be a lightweight, no-navigation action."""
+    if request.method != "POST":
+        return HttpResponse(status=405)
+
+    room = get_object_or_404(GameRoom, room_code=room_code)
+    emote_id = request.POST.get("emote_id")
+    if emote_id not in EMOTE_IDS:
+        return HttpResponse(status=400)
+
+    player = Player.objects.filter(room=room, user=request.user).first()
+    if not player:
+        return HttpResponse(status=403)
+
+    _notify_room(room_code, "reaction", data={"player_id": player.id, "emote_id": emote_id})
+    return HttpResponse(status=204)
 
 
 @login_required

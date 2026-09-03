@@ -8,6 +8,11 @@ export type Avatar = {
   color: string;
 };
 
+export type Emote = {
+  id: string;
+  emoji: string;
+};
+
 export type PlayerProfile = {
   id: number;
   nickname: string;
@@ -42,6 +47,17 @@ export type Player = {
 
 export type Phase = "waiting" | "betting" | "reveal";
 
+export type Friend = {
+  user_id: number;
+  nickname: string;
+  avatar_emoji: string;
+  avatar_color: string;
+};
+
+export type FriendRequestItem = Friend & { id: number };
+
+export type Invite = Friend & { id: number; room_code: string };
+
 export type RoomState = {
   room_code: string;
   phase: Phase;
@@ -50,6 +66,7 @@ export type RoomState = {
   player_count: number;
   boot_amount: number;
   players: Player[];
+  invitable_friends: Friend[];
 };
 
 export type BettingWaitingForReveal = {

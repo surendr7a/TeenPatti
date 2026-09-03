@@ -383,3 +383,134 @@ class AvatarsApiTests(GameApiTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertGreater(len(resp.data), 0)
         self.assertIn("emoji", resp.data[0])
+
+
+class ReactionApiTests(GameApiTestCase):
+    def test_emotes_endpoint_returns_choices(self):
+        resp = APIClient().get("/api/emotes/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertGreater(len(resp.data), 0)
+        self.assertIn("emoji", resp.data[0])
+        self.assertIn("id", resp.data[0])
+
+    def test_react_in_room_succeeds(self):
+        alice, alice_client = self._auth_client("karl")
+        resp = alice_client.post("/api/rooms/create/")
+        room_code = resp.data["room_code"]
+
+        resp = alice_client.post(
+            f"/api/rooms/{room_code}/react/", {"emote_id": "clap"}, format="json")
+        self.assertEqual(resp.status_code, 204)
+
+    def test_react_with_unknown_emote_rejected(self):
+        alice, alice_client = self._auth_client("lena")
+        resp = alice_client.post("/api/rooms/create/")
+        room_code = resp.data["room_code"]
+
+        resp = alice_client.post(
+            f"/api/rooms/{room_code}/react/", {"emote_id": "nonexistent"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_react_by_non_player_rejected(self):
+        alice, alice_client = self._auth_client("mia")
+        resp = alice_client.post("/api/rooms/create/")
+        room_code = resp.data["room_code"]
+
+        _, outsider_client = self._auth_client("nico")
+        resp = outsider_client.post(
+            f"/api/rooms/{room_code}/react/", {"emote_id": "clap"}, format="json")
+        self.assertEqual(resp.status_code, 403)
+
+
+class FriendsApiTests(GameApiTestCase):
+    def test_friend_code_is_stable_across_calls(self):
+        _, client = self._auth_client("oscar")
+        resp1 = client.get("/api/friends/code/")
+        resp2 = client.get("/api/friends/code/")
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual(resp1.data["code"], resp2.data["code"])
+
+    def test_cannot_friend_yourself(self):
+        _, client = self._auth_client("pia")
+        code = client.get("/api/friends/code/").data["code"]
+        resp = client.post("/api/friends/add/", {"code": code}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_unknown_code_rejected(self):
+        _, client = self._auth_client("quinn")
+        resp = client.post("/api/friends/add/", {"code": "doesnotexist"}, format="json")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_duplicate_request_rejected(self):
+        alice, alice_client = self._auth_client("rex")
+        bob, bob_client = self._auth_client("sam")
+        bob_code = bob_client.get("/api/friends/code/").data["code"]
+
+        resp1 = alice_client.post("/api/friends/add/", {"code": bob_code}, format="json")
+        resp2 = alice_client.post("/api/friends/add/", {"code": bob_code}, format="json")
+        self.assertEqual(resp1.status_code, 201)
+        self.assertEqual(resp2.status_code, 400)
+
+    def test_full_friend_and_invite_flow(self):
+        alice, alice_client = self._auth_client("tara")
+        bob, bob_client = self._auth_client("uma")
+
+        # Alice sends Bob a request via Bob's code.
+        bob_code = bob_client.get("/api/friends/code/").data["code"]
+        resp = alice_client.post("/api/friends/add/", {"code": bob_code}, format="json")
+        self.assertEqual(resp.status_code, 201)
+
+        # Bob sees it pending, accepts it.
+        pending = bob_client.get("/api/friends/requests/").data
+        self.assertEqual(len(pending), 1)
+        request_id = pending[0]["id"]
+        resp = bob_client.post(f"/api/friends/requests/respond/{request_id}/accept/")
+        self.assertEqual(resp.status_code, 200)
+
+        # Both now see each other as friends.
+        alice_friends = alice_client.get("/api/friends/mine/").data
+        bob_friends = bob_client.get("/api/friends/mine/").data
+        self.assertEqual([f["user_id"] for f in alice_friends], [bob.id])
+        self.assertEqual([f["user_id"] for f in bob_friends], [alice.id])
+
+        # Alice creates a room and invites Bob to it.
+        room_code = alice_client.post("/api/rooms/create/").data["room_code"]
+        resp = alice_client.post(
+            f"/api/rooms/{room_code}/invite/", {"to_user_id": bob.id}, format="json")
+        self.assertEqual(resp.status_code, 201)
+
+        # Bob sees the pending invite and accepts it.
+        invites = bob_client.get("/api/invites/").data
+        self.assertEqual(len(invites), 1)
+        self.assertEqual(invites[0]["room_code"], room_code)
+        resp = bob_client.post(f"/api/invites/accept/{invites[0]['id']}/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["room_code"], room_code)
+
+        # Accepting again (already consumed) fails.
+        resp = bob_client.post(f"/api/invites/accept/{invites[0]['id']}/")
+        self.assertEqual(resp.status_code, 404)
+
+        # Bob's invite list is now empty.
+        self.assertEqual(bob_client.get("/api/invites/").data, [])
+
+    def test_declining_a_request_does_not_make_friends(self):
+        alice, alice_client = self._auth_client("vik")
+        bob, bob_client = self._auth_client("wes")
+        bob_code = bob_client.get("/api/friends/code/").data["code"]
+        alice_client.post("/api/friends/add/", {"code": bob_code}, format="json")
+
+        request_id = bob_client.get("/api/friends/requests/").data[0]["id"]
+        bob_client.post(f"/api/friends/requests/respond/{request_id}/decline/")
+
+        self.assertEqual(alice_client.get("/api/friends/mine/").data, [])
+        self.assertEqual(bob_client.get("/api/friends/mine/").data, [])
+
+    def test_cannot_invite_a_non_friend(self):
+        alice, alice_client = self._auth_client("xena")
+        bob, bob_client = self._auth_client("yuri")
+        room_code = alice_client.post("/api/rooms/create/").data["room_code"]
+
+        resp = alice_client.post(
+            f"/api/rooms/{room_code}/invite/", {"to_user_id": bob.id}, format="json")
+        self.assertEqual(resp.status_code, 403)

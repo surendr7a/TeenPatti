@@ -4,6 +4,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from .avatars import AVATAR_CHOICES
+from .emotes import EMOTE_CHOICES
 from .models import PlayerProfile
 from .serializers import PlayerProfileSerializer, UserMeSerializer
 
@@ -19,6 +20,16 @@ def avatars_api(request):
     return Response([
         {"id": avatar_id, "emoji": emoji, "color": color}
         for avatar_id, emoji, color in AVATAR_CHOICES
+    ])
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def emotes_api(request):
+    """List the reaction emote choices for the in-room emote picker."""
+    return Response([
+        {"id": emote_id, "emoji": emoji}
+        for emote_id, emoji in EMOTE_CHOICES
     ])
 
 

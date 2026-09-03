@@ -12,8 +12,9 @@ import {
 } from "react-native";
 
 import { createProfile, listAvatars, setActiveProfile } from "../api/auth";
+import { acceptInvite, listInvites } from "../api/friends";
 import { createRoom, joinRoom } from "../api/rooms";
-import type { Avatar } from "../api/types";
+import type { Avatar, Invite } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
@@ -28,12 +29,33 @@ export default function LobbyScreen({ navigation }: Props) {
   const [joinCode, setJoinCode] = useState("");
   const [bootAmount, setBootAmount] = useState("20");
   const [busy, setBusy] = useState(false);
+  const [invites, setInvites] = useState<Invite[]>([]);
 
   useEffect(() => {
     listAvatars().then(setAvatars).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!user?.active_profile) return;
+    listInvites().then(setInvites).catch(() => {});
+  }, [user?.active_profile]);
+
   const savingProfile = !user?.active_profile;
+
+  const handleAcceptInvite = useCallback(
+    async (invite: Invite) => {
+      setBusy(true);
+      try {
+        const { room_code } = await acceptInvite(invite.id);
+        navigation.navigate("Room", { roomCode: room_code });
+      } catch (err) {
+        Alert.alert("Couldn't join room", err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [navigation],
+  );
 
   const handleSaveProfile = useCallback(async () => {
     if (!nickname.trim() || !selectedAvatar) return;
@@ -122,6 +144,30 @@ export default function LobbyScreen({ navigation }: Props) {
       <Text style={styles.title}>
         {user?.active_profile?.nickname ? `Welcome, ${user.active_profile.nickname}` : "Lobby"}
       </Text>
+
+      <TouchableOpacity onPress={() => navigation.navigate("Friends")}>
+        <Text style={{ color: theme.textMuted, textAlign: "center" }}>👥 Friends</Text>
+      </TouchableOpacity>
+
+      {invites.length > 0 && (
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: theme.text, fontWeight: "700" }}>Invites</Text>
+          {invites.map((inv) => (
+            <View key={inv.id} style={styles.joinRow}>
+              <Text style={{ color: theme.textMuted, flex: 1 }}>
+                {inv.avatar_emoji} {inv.nickname} invited you to {inv.room_code}
+              </Text>
+              <TouchableOpacity
+                style={styles.buttonSecondary}
+                onPress={() => handleAcceptInvite(inv)}
+                disabled={busy}
+              >
+                <Text style={styles.buttonText}>Join</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+      )}
 
       <View style={styles.joinRow}>
         <Text style={{ color: theme.textMuted }}>Starting stake</Text>

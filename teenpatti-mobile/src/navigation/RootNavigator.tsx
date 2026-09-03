@@ -5,6 +5,7 @@ import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../auth/AuthContext";
 import BettingRoundScreen from "../screens/BettingRoundScreen";
 import FinalRevealScreen from "../screens/FinalRevealScreen";
+import FriendsScreen from "../screens/FriendsScreen";
 import LobbyScreen from "../screens/LobbyScreen";
 import LoginScreen from "../screens/LoginScreen";
 import RoomScreen from "../screens/RoomScreen";
@@ -38,6 +39,7 @@ export default function RootNavigator() {
       ) : (
         <>
           <Stack.Screen name="Lobby" component={LobbyScreen} options={{ title: "Teen Patti" }} />
+          <Stack.Screen name="Friends" component={FriendsScreen} options={{ title: "Friends" }} />
           <Stack.Screen name="Room" component={RoomScreen} options={{ title: "Room" }} />
           <Stack.Screen
             name="BettingRound"

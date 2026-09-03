@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -11,11 +11,13 @@ import {
   View,
 } from "react-native";
 
-import { chaal, fold, getBettingState, raiseBet, seeCards, show } from "../api/betting";
-import type { BettingResponse, BettingState, Player } from "../api/types";
+import { chaal, fold, getBettingState, listEmotes, raiseBet, seeCards, sendReaction, show } from "../api/betting";
+import type { BettingResponse, BettingState, Emote, Player } from "../api/types";
+import EmotePicker from "../components/EmotePicker";
+import ReactionToast, { ReactionToastData } from "../components/ReactionToast";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
-import { useRoomSocket } from "../ws/useRoomSocket";
+import { useRoomSocket, RoomSocketEvent } from "../ws/useRoomSocket";
 
 type Props = NativeStackScreenProps<RootStackParamList, "BettingRound">;
 
@@ -45,6 +47,14 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
   const { roomCode } = route.params;
   const [state, setState] = useState<BettingState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [emotes, setEmotes] = useState<Emote[]>([]);
+  const [reaction, setReaction] = useState<ReactionToastData | null>(null);
+  const stateRef = useRef<BettingState | null>(null);
+  stateRef.current = state;
+
+  useEffect(() => {
+    listEmotes().then(setEmotes).catch(() => {});
+  }, []);
 
   const applyResponse = useCallback(
     (data: BettingResponse) => {
@@ -65,7 +75,23 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
     refetch();
   }, [refetch]);
 
-  useRoomSocket(roomCode, refetch);
+  const handleSocketEvent = useCallback((payload: RoomSocketEvent) => {
+    if (payload.event === "reaction") {
+      const s = stateRef.current;
+      const allPlayers = s ? [s.current_player, ...s.opponents] : [];
+      const player = allPlayers.find((p) => p.id === payload.player_id);
+      const emote = emotes.find((e) => e.id === payload.emote_id);
+      setReaction({
+        name: player?.display_name ?? "?",
+        emoji: emote?.emoji ?? "",
+        key: Date.now(),
+      });
+      return;
+    }
+    refetch();
+  }, [refetch, emotes]);
+
+  useRoomSocket(roomCode, handleSocketEvent);
 
   const act = async (action: (code: string) => Promise<BettingResponse>) => {
     setBusy(true);
@@ -108,6 +134,7 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
 
   return (
     <View style={styles.container}>
+      <ReactionToast data={reaction} />
       <Text style={styles.title}>Betting Round</Text>
       <Text style={styles.subtitle}>
         {state.is_my_turn ? "Your turn" : `Waiting on ${state.turn_player?.display_name ?? "a bot"}…`}
@@ -148,6 +175,8 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
         <Text style={styles.playerName}>{me.display_name} (You) · 💰 {me.balance}</Text>
         <CardRow player={me} big />
       </View>
+
+      <EmotePicker emotes={emotes} onSend={(emoteId) => sendReaction(roomCode, emoteId)} />
 
       <View style={styles.actions}>
         {me.is_folded ? (

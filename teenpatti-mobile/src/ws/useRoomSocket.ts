@@ -2,11 +2,18 @@ import { useEffect, useRef } from "react";
 
 const WS_BASE_URL = process.env.EXPO_PUBLIC_WS_BASE_URL ?? "";
 
+export type RoomSocketEvent = {
+  event: string;
+  [key: string]: unknown;
+};
+
 /** Mirrors the web client's socket usage in betting_round.html/room.html:
  * connect to the room's channel, and on ANY message (or reconnect after a
- * drop) just refetch — the socket carries no game state itself, it's only
- * a "something changed, go refetch" signal. See home/consumers.py. */
-export function useRoomSocket(roomCode: string | null, onEvent: () => void) {
+ * drop) call back with the parsed payload. Most events just carry a bare
+ * {event: "..."} shape, which callers treat as "something changed, go
+ * refetch" (see home/consumers.py) — a few (like "reaction") carry extra
+ * fields the caller can act on directly instead of refetching. */
+export function useRoomSocket(roomCode: string | null, onEvent: (payload: RoomSocketEvent) => void) {
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
@@ -19,7 +26,13 @@ export function useRoomSocket(roomCode: string | null, onEvent: () => void) {
 
     const connect = () => {
       socket = new WebSocket(`${WS_BASE_URL}/ws/room/${roomCode}/`);
-      socket.onmessage = () => onEventRef.current();
+      socket.onmessage = (msg) => {
+        try {
+          onEventRef.current(JSON.parse(msg.data));
+        } catch {
+          onEventRef.current({ event: "update" });
+        }
+      };
       socket.onclose = () => {
         if (!closedByCleanup) {
           reconnectTimer = setTimeout(connect, 5000);

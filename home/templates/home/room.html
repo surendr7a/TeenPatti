@@ -34,10 +34,10 @@
           <li class="pop-in border border-white/10 bg-white/5
             rounded-2xl p-5 transition
             animate-[pulseGlow_1.6s_ease-in-out_infinite]
-          ">
+          " data-player-id="{{ p.id }}">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-2 text-lg font-semibold">
-                <span class="text-2xl w-9 h-9 rounded-full flex items-center justify-center"
+                <span class="avatar-ring text-2xl w-9 h-9 rounded-full flex items-center justify-center"
                       style="background: {{ p.avatar_color }}33; border: 2px solid {{ p.avatar_color }};">
                   {{ p.avatar_emoji }}
                 </span>
@@ -75,6 +75,16 @@
 
 
 
+      <!-- Reactions -->
+      <div class="flex flex-wrap items-center justify-center gap-2 mb-6" id="emote-picker">
+        {% for emote_id, emoji in emotes %}
+          <button type="button" data-emote-id="{{ emote_id }}"
+                  class="emote-btn w-9 h-9 rounded-full bg-white/5 border border-white/10 text-lg hover:bg-white/15">
+            {{ emoji }}
+          </button>
+        {% endfor %}
+      </div>
+
       <!-- Actions -->
       <div class="max-w-sm mx-auto space-y-4">
 
@@ -96,6 +106,23 @@
           </form>
         {% endif %}
 
+        {% if invitable_friends %}
+          <div class="rounded-2xl bg-white/5 border border-white/10 p-4 space-y-2">
+            <div class="text-center text-gray-300 text-sm mb-2">Invite a friend</div>
+            {% for f in invitable_friends %}
+              <form method="post" action="{% url 'invite_to_room' room_code %}"
+                    class="flex items-center justify-between">
+                {% csrf_token %}
+                <input type="hidden" name="to_user_id" value="{{ f.user_id }}" />
+                <span class="flex items-center gap-2">
+                  <span class="text-xl">{{ f.avatar_emoji }}</span> {{ f.nickname }}
+                </span>
+                <button type="submit" class="btn btn-sm btn-secondary">Invite</button>
+              </form>
+            {% endfor %}
+          </div>
+        {% endif %}
+
       </div>
 
     </div>
@@ -103,10 +130,22 @@
 </div>
 
 <script>
+const TP_ROOM_CODE = "{{ room_code }}";
+const TP_EMOTES = {
+  {% for emote_id, emoji in emotes %}"{{ emote_id }}": "{{ emoji }}"{% if not forloop.last %},{% endif %}{% endfor %}
+};
+
 (() => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
-  socket.onmessage = () => location.reload();
+  socket.onmessage = (msg) => {
+    const data = JSON.parse(msg.data);
+    if (data.event === "reaction") {
+      tpShowFloatingEmote(data.player_id, TP_EMOTES[data.emote_id] || "");
+      return;
+    }
+    location.reload();
+  };
   // Fallback in case the socket drops — retry via a plain reload rather
   // than polling every few seconds.
   socket.onclose = () => setTimeout(() => location.reload(), 5000);

@@ -1,12 +1,16 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
+import { listEmotes, sendReaction } from "../api/betting";
+import { inviteToRoom } from "../api/friends";
 import { addBot, getRoomState } from "../api/rooms";
-import type { RoomState } from "../api/types";
+import type { Emote, RoomState } from "../api/types";
+import EmotePicker from "../components/EmotePicker";
+import ReactionToast, { ReactionToastData } from "../components/ReactionToast";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
-import { useRoomSocket } from "../ws/useRoomSocket";
+import { useRoomSocket, RoomSocketEvent } from "../ws/useRoomSocket";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Room">;
 
@@ -14,6 +18,14 @@ export default function RoomScreen({ route, navigation }: Props) {
   const { roomCode } = route.params;
   const [state, setState] = useState<RoomState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [emotes, setEmotes] = useState<Emote[]>([]);
+  const [reaction, setReaction] = useState<ReactionToastData | null>(null);
+  const stateRef = useRef<RoomState | null>(null);
+  stateRef.current = state;
+
+  useEffect(() => {
+    listEmotes().then(setEmotes).catch(() => {});
+  }, []);
 
   const refetch = useCallback(async () => {
     const data = await getRoomState(roomCode);
@@ -29,12 +41,36 @@ export default function RoomScreen({ route, navigation }: Props) {
     refetch();
   }, [refetch]);
 
-  useRoomSocket(roomCode, refetch);
+  const handleSocketEvent = useCallback((payload: RoomSocketEvent) => {
+    if (payload.event === "reaction") {
+      const player = stateRef.current?.players.find((p) => p.id === payload.player_id);
+      const emote = emotes.find((e) => e.id === payload.emote_id);
+      setReaction({
+        name: player?.display_name ?? "?",
+        emoji: emote?.emoji ?? "",
+        key: Date.now(),
+      });
+      return;
+    }
+    refetch();
+  }, [refetch, emotes]);
+
+  useRoomSocket(roomCode, handleSocketEvent);
 
   const handleAddBot = async () => {
     setBusy(true);
     try {
       await addBot(roomCode);
+      await refetch();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInvite = async (toUserId: number) => {
+    setBusy(true);
+    try {
+      await inviteToRoom(roomCode, toUserId);
       await refetch();
     } finally {
       setBusy(false);
@@ -51,6 +87,7 @@ export default function RoomScreen({ route, navigation }: Props) {
 
   return (
     <View style={styles.container}>
+      <ReactionToast data={reaction} />
       <Text style={styles.title}>Room {roomCode}</Text>
       <Text style={styles.subtitle}>
         {state.waiting_for_more_players
@@ -71,10 +108,33 @@ export default function RoomScreen({ route, navigation }: Props) {
         )}
       />
 
+      <EmotePicker emotes={emotes} onSend={(emoteId) => sendReaction(roomCode, emoteId)} />
+
       {state.waiting_for_more_players && (
         <TouchableOpacity style={styles.button} onPress={handleAddBot} disabled={busy}>
           {busy ? <ActivityIndicator color={theme.text} /> : <Text style={styles.buttonText}>🤖 Add Bot</Text>}
         </TouchableOpacity>
+      )}
+
+      {state.invitable_friends.length > 0 && (
+        <View style={{ gap: 8, marginTop: 16 }}>
+          <Text style={{ color: theme.text, fontWeight: "700", textAlign: "center" }}>
+            Invite a friend
+          </Text>
+          {state.invitable_friends.map((f) => (
+            <View key={f.user_id} style={styles.playerRow}>
+              <Text style={{ fontSize: 20 }}>{f.avatar_emoji}</Text>
+              <Text style={styles.playerName}>{f.nickname}</Text>
+              <TouchableOpacity
+                style={styles.buttonSecondary}
+                onPress={() => handleInvite(f.user_id)}
+                disabled={busy}
+              >
+                <Text style={styles.buttonText}>Invite</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
       )}
 
       <TouchableOpacity onPress={() => navigation.navigate("Lobby")} style={{ marginTop: 16 }}>
@@ -101,5 +161,13 @@ const styles = StyleSheet.create({
   playerName: { color: theme.text, fontWeight: "600", flex: 1 },
   playerBalance: { color: theme.amber, fontWeight: "600" },
   button: { backgroundColor: theme.accent, paddingVertical: 14, borderRadius: 16, alignItems: "center" },
+  buttonSecondary: {
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.cardBorder,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
   buttonText: { color: theme.text, fontWeight: "700", fontSize: 16 },
 });
