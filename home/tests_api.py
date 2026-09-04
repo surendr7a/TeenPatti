@@ -690,6 +690,30 @@ class ProgressionApiTests(GameApiTestCase):
         self.assertEqual(alice_row_lb["hands_won"], 1)
         self.assertGreater(alice_row_lb["total_score"], 0)
 
+    def test_hand_history_shows_played_hands_with_correct_outcome(self):
+        alice, alice_client = self._auth_client("hist_alice")
+        resp = alice_client.post("/api/rooms/create/")
+        room_code = resp.data["room_code"]
+        alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+        alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+
+        room = GameRoom.objects.get(room_code=room_code)
+        players = list(Player.objects.filter(room=room, is_spectator=False).order_by('id'))
+        alice_row = next(p for p in players if p.user_id == alice.id)
+        for b in [p for p in players if p.is_bot]:
+            b.is_folded = True
+            b.save(update_fields=["is_folded"])
+        alice_row.bet_amount = 40
+        alice_row.save(update_fields=["bet_amount"])
+
+        alice_client.get(f"/api/rooms/{room_code}/reveal/")
+
+        history = alice_client.get("/api/history/mine/").data
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["room_code"], room_code)
+        self.assertTrue(history[0]["won"])
+        self.assertGreater(history[0]["payout"], 0)
+
     def test_accepting_friend_request_unlocks_social_butterfly_for_both(self):
         alice, alice_client = self._auth_client("ach_social_a")
         bob, bob_client = self._auth_client("ach_social_b")

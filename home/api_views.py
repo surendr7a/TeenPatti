@@ -7,6 +7,7 @@ from .achievements import achievements_for
 from .avatars import AVATAR_CHOICES
 from .daily_bonus import claim_daily_bonus
 from .emotes import EMOTE_CHOICES
+from .hand_history import hand_history_for
 from .leaderboard import compute_leaderboard
 from .models import Player, PlayerProfile
 from .serializers import PlayerProfileSerializer, UserMeSerializer
@@ -101,6 +102,11 @@ def leaderboard_api(request):
 @api_view(["GET"])
 def achievements_api(request):
     return Response(achievements_for(request.user))
+
+
+@api_view(["GET"])
+def hand_history_api(request):
+    return Response(hand_history_for(request.user))
 
 
 @api_view(["POST"])

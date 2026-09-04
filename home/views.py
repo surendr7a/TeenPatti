@@ -17,6 +17,7 @@ from .achievements import achievements_for, unlock as unlock_achievement
 from .avatars import AVATAR_CHOICES, avatar_for
 from .daily_bonus import claim_daily_bonus
 from .emotes import EMOTE_CHOICES, EMOTE_IDS
+from .hand_history import hand_history_for
 from .leaderboard import compute_leaderboard
 from .friends_views import accepted_friend_ids, friend_display, pending_invites_for
 from .game_logic import (
@@ -105,6 +106,13 @@ def leaderboard(request):
     return render(request, "home/leaderboard.html", {
         "rows": compute_leaderboard(),
         "achievements": achievements_for(request.user),
+    })
+
+
+@login_required
+def hand_history(request):
+    return render(request, "home/hand_history.html", {
+        "hands": hand_history_for(request.user),
     })
 
 

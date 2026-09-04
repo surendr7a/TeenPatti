@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import BettingRoundScreen from "../screens/BettingRoundScreen";
 import FinalRevealScreen from "../screens/FinalRevealScreen";
 import FriendsScreen from "../screens/FriendsScreen";
+import HandHistoryScreen from "../screens/HandHistoryScreen";
 import LeaderboardScreen from "../screens/LeaderboardScreen";
 import LobbyScreen from "../screens/LobbyScreen";
 import LoginScreen from "../screens/LoginScreen";
@@ -42,6 +43,7 @@ export default function RootNavigator() {
           <Stack.Screen name="Lobby" component={LobbyScreen} options={{ title: "Teen Patti" }} />
           <Stack.Screen name="Friends" component={FriendsScreen} options={{ title: "Friends" }} />
           <Stack.Screen name="Leaderboard" component={LeaderboardScreen} options={{ title: "Leaderboard" }} />
+          <Stack.Screen name="HandHistory" component={HandHistoryScreen} options={{ title: "History" }} />
           <Stack.Screen name="Room" component={RoomScreen} options={{ title: "Room" }} />
           <Stack.Screen
             name="BettingRound"

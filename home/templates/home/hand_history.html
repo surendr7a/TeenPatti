@@ -1,0 +1,28 @@
+{% extends "home/base.html" %}
+{% block title %}Hand History | Teen Patti{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-4">
+  <h1 class="text-2xl font-bold">📜 Hand History</h1>
+
+  <section class="rounded-2xl bg-white/5 border border-white/10 p-5">
+    {% if hands %}
+      <ul class="space-y-2">
+        {% for h in hands %}
+          <li class="flex items-center justify-between bg-black/20 rounded-xl px-4 py-2">
+            <span class="text-sm text-white/60">{{ h.played_at|date:"M j, Y g:i A" }}</span>
+            <span class="text-sm text-white/50">Room {{ h.room_code }}</span>
+            {% if h.won %}
+              <span class="text-green-400 font-bold">+{{ h.payout }}</span>
+            {% else %}
+              <span class="text-white/40">Lost</span>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="opacity-70 text-sm">No hands played yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

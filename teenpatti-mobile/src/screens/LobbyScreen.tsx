@@ -186,6 +186,9 @@ export default function LobbyScreen({ navigation }: Props) {
         <TouchableOpacity onPress={() => navigation.navigate("Leaderboard")}>
           <Text style={{ color: theme.textMuted }}>🏆 Leaderboard</Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation.navigate("HandHistory")}>
+          <Text style={{ color: theme.textMuted }}>📜 History</Text>
+        </TouchableOpacity>
       </View>
 
       <TouchableOpacity style={styles.buttonSuccess} onPress={handleClaimDailyBonus} disabled={busy}>

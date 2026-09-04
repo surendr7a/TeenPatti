@@ -85,6 +85,13 @@ export type DailyBonusResult = {
   balance: number | null;
 };
 
+export type HandHistoryEntry = {
+  room_code: string;
+  played_at: string;
+  payout: number;
+  won: boolean;
+};
+
 export type RoomState = {
   room_code: string;
   phase: Phase;

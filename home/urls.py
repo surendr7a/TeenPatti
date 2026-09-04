@@ -32,6 +32,7 @@ from .api_views import (
     avatars_api,
     daily_bonus_api,
     emotes_api,
+    hand_history_api,
     leaderboard_api,
     me_api,
     profiles_api,
@@ -51,6 +52,7 @@ urlpatterns = [
     path('logout/', views.auth_logout, name='logout'),
     path('dashboard/', views.dashboard, name='dashboard'),
     path('leaderboard/', views.leaderboard, name='leaderboard'),
+    path('history/', views.hand_history, name='hand_history'),
     path('profile/', views.choose_avatar, name='choose_avatar'),
     path('add-bot/<str:room_code>/', views.add_bot, name='add_bot'),
     path('final_reveal/<str:room_code>/', views.final_reveal, name='final_reveal'),
@@ -88,6 +90,7 @@ urlpatterns = [
     path("leaderboard/top/", leaderboard_api, name="api_leaderboard"),
     path("achievements/", achievements_api, name="api_achievements"),
     path("daily-bonus/", daily_bonus_api, name="api_daily_bonus"),
+    path("history/mine/", hand_history_api, name="api_hand_history"),
 
     # ---- Friends + room invites (JSON) ----
     # NOTE: home/urls.py is mounted at both /api/ and / (see FinalProject/
