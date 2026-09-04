@@ -13,7 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import GameRoom, Player, PlayerProfile
+from .models import DeviceToken, GameRoom, Player, PlayerProfile
 from .views import _advance_turn
 
 
@@ -377,6 +377,71 @@ class AdvanceTurnAllInTests(TestCase):
         room.save(update_fields=["turn_player"])
 
         self.assertTrue(_advance_turn(room))
+
+
+class PushNotificationTests(GameApiTestCase):
+    def test_register_and_unregister_device_token(self):
+        user, client = self._auth_client("push_a")
+        resp = client.post("/api/push/register/", {"token": "ExponentPushToken[abc]"}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(DeviceToken.objects.filter(user=user).count(), 1)
+
+        # Registering the same token again is idempotent, not a duplicate.
+        client.post("/api/push/register/", {"token": "ExponentPushToken[abc]"}, format="json")
+        self.assertEqual(DeviceToken.objects.filter(user=user).count(), 1)
+
+        resp = client.post("/api/push/unregister/", {"token": "ExponentPushToken[abc]"}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(DeviceToken.objects.filter(user=user).count(), 0)
+
+    def test_register_requires_token(self):
+        _, client = self._auth_client("push_b")
+        resp = client.post("/api/push/register/", {}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    @patch("home.push.requests.post")
+    def test_advance_turn_notifies_the_new_human_turn_player(self, mock_post):
+        alice, _ = self._auth_client("push_c")
+        DeviceToken.objects.create(user=alice, token="ExponentPushToken[xyz]")
+
+        room = GameRoom.objects.create(room_code="pushroom", game_started=True, current_stake=20)
+        bot = Player.objects.create(room=room, is_bot=True, card=['A♠', 'A♥', 'A♦'], balance=200)
+        alice_player = Player.objects.create(
+            room=room, user=alice, card=['2♠', '7♥', 'J♦'], balance=200)
+        room.turn_player = bot
+        room.save(update_fields=["turn_player"])
+
+        _advance_turn(room)
+
+        mock_post.assert_called_once()
+        _, kwargs = mock_post.call_args
+        messages = kwargs["json"]
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["to"], "ExponentPushToken[xyz]")
+        self.assertEqual(messages[0]["data"]["room_code"], "pushroom")
+
+    @patch("home.push.requests.post")
+    def test_advance_turn_does_not_notify_when_next_player_is_a_bot(self, mock_post):
+        room = GameRoom.objects.create(room_code="pushroom2", game_started=True, current_stake=20)
+        p1 = Player.objects.create(room=room, is_bot=True, card=['A♠', 'A♥', 'A♦'], balance=200)
+        Player.objects.create(room=room, is_bot=True, card=['2♠', '7♥', 'J♦'], balance=200)
+        room.turn_player = p1
+        room.save(update_fields=["turn_player"])
+
+        _advance_turn(room)
+
+        mock_post.assert_not_called()
+
+    @patch("home.push.requests.post")
+    def test_notify_turn_swallows_request_exceptions(self, mock_post):
+        import requests
+        mock_post.side_effect = requests.RequestException("boom")
+
+        alice, _ = self._auth_client("push_d")
+        DeviceToken.objects.create(user=alice, token="ExponentPushToken[err]")
+
+        from .push import notify_turn
+        notify_turn(alice, "someroom")  # must not raise
 
 
 class AvatarsApiTests(GameApiTestCase):

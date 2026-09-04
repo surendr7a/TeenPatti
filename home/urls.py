@@ -36,7 +36,9 @@ from .api_views import (
     leaderboard_api,
     me_api,
     profiles_api,
+    register_device_token_api,
     set_active_profile_api,
+    unregister_device_token_api,
 )
 
 urlpatterns = [
@@ -91,6 +93,8 @@ urlpatterns = [
     path("achievements/", achievements_api, name="api_achievements"),
     path("daily-bonus/", daily_bonus_api, name="api_daily_bonus"),
     path("history/mine/", hand_history_api, name="api_hand_history"),
+    path("push/register/", register_device_token_api, name="api_register_push_token"),
+    path("push/unregister/", unregister_device_token_api, name="api_unregister_push_token"),
 
     # ---- Friends + room invites (JSON) ----
     # NOTE: home/urls.py is mounted at both /api/ and / (see FinalProject/

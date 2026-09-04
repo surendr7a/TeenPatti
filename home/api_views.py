@@ -10,6 +10,7 @@ from .emotes import EMOTE_CHOICES
 from .hand_history import hand_history_for
 from .leaderboard import compute_leaderboard
 from .models import Player, PlayerProfile
+from .push import register_device_token, unregister_device_token
 from .serializers import PlayerProfileSerializer, UserMeSerializer
 
 # Mobile login is handled by auth0_token_api (home/api_auth_views.py) —
@@ -107,6 +108,25 @@ def achievements_api(request):
 @api_view(["GET"])
 def hand_history_api(request):
     return Response(hand_history_for(request.user))
+
+
+@api_view(["POST"])
+def register_device_token_api(request):
+    """Mobile-only: register an Expo push token so home.push.notify_turn
+    can reach this device. See home/push.py."""
+    token = (request.data.get("token") or "").strip()
+    if not token:
+        return Response({"detail": "token is required"}, status=status.HTTP_400_BAD_REQUEST)
+    register_device_token(request.user, token)
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+def unregister_device_token_api(request):
+    token = (request.data.get("token") or "").strip()
+    if token:
+        unregister_device_token(request.user, token)
+    return Response({"ok": True})
 
 
 @api_view(["POST"])

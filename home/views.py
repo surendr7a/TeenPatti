@@ -20,6 +20,7 @@ from .emotes import EMOTE_CHOICES, EMOTE_IDS
 from .hand_history import hand_history_for
 from .leaderboard import compute_leaderboard
 from .friends_views import accepted_friend_ids, friend_display, pending_invites_for
+from .push import notify_turn
 from .game_logic import (
     bot_decision,
     compute_side_pots,
@@ -337,6 +338,11 @@ def _advance_turn(room):
     next_id = next_active_player_id(ordered_ids, actionable_skip, room.turn_player_id)
     room.turn_player_id = next_id
     room.save(update_fields=["turn_player"])
+
+    next_player = Player.objects.filter(id=next_id, is_bot=False).first()
+    if next_player and next_player.user_id:
+        notify_turn(next_player.user, room.room_code)
+
     return False
 
 
