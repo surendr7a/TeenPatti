@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View }
 import { getReveal } from "../api/reveal";
 import { resetRoom } from "../api/rooms";
 import type { RevealState } from "../api/types";
+import { hapticWin } from "../haptics";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
 
@@ -22,6 +23,12 @@ export default function FinalRevealScreen({ route, navigation }: Props) {
   useEffect(() => {
     refetch();
   }, [refetch]);
+
+  useEffect(() => {
+    if (!state) return;
+    const iWon = state.payouts.some((p) => p.player_id === state.current_player_id);
+    if (iWon) hapticWin();
+  }, [state]);
 
   const handlePlayAgain = async () => {
     setBusy(true);

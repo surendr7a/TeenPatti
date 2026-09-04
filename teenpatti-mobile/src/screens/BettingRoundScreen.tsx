@@ -16,6 +16,7 @@ import type { BettingResponse, BettingState, Emote, Player } from "../api/types"
 import ConnectionBanner from "../components/ConnectionBanner";
 import EmotePicker from "../components/EmotePicker";
 import ReactionToast, { ReactionToastData } from "../components/ReactionToast";
+import { hapticChip, hapticFold } from "../haptics";
 import type { RootStackParamList } from "../navigation/types";
 import { theme } from "../theme";
 import { useRoomSocket, RoomSocketEvent } from "../ws/useRoomSocket";
@@ -201,14 +202,26 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
             {state.is_my_turn ? (
               <>
                 <View style={styles.actionRow}>
-                  <TouchableOpacity style={styles.buttonChaal} onPress={() => act(chaal)} disabled={busy}>
+                  <TouchableOpacity
+                    style={styles.buttonChaal}
+                    onPress={() => { hapticChip(); act(chaal); }}
+                    disabled={busy}
+                  >
                     <Text style={styles.buttonText}>✅ Chaal {state.my_required}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.buttonFold} onPress={() => act(fold)} disabled={busy}>
+                  <TouchableOpacity
+                    style={styles.buttonFold}
+                    onPress={() => { hapticFold(); act(fold); }}
+                    disabled={busy}
+                  >
                     <Text style={styles.buttonText}>🚫 Pack</Text>
                   </TouchableOpacity>
                   {state.can_show && (
-                    <TouchableOpacity style={styles.buttonShow} onPress={() => act(show)} disabled={busy}>
+                    <TouchableOpacity
+                      style={styles.buttonShow}
+                      onPress={() => { hapticChip(); act(show); }}
+                      disabled={busy}
+                    >
                       <Text style={styles.buttonText}>👀 Show</Text>
                     </TouchableOpacity>
                   )}
@@ -221,7 +234,11 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
                       value={raiseInput}
                       onChangeText={setRaiseInput}
                     />
-                    <TouchableOpacity style={styles.buttonRaise} onPress={handleRaise} disabled={busy}>
+                    <TouchableOpacity
+                      style={styles.buttonRaise}
+                      onPress={() => { hapticChip(); handleRaise(); }}
+                      disabled={busy}
+                    >
                       <Text style={styles.buttonText}>💰 Raise</Text>
                     </TouchableOpacity>
                   </View>
