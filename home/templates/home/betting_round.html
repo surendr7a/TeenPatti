@@ -258,6 +258,7 @@ const TP_EMOTES = {
 (() => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
+  socket.onopen = () => tpHideConnectionBanner();
   socket.onmessage = (msg) => {
     const data = JSON.parse(msg.data);
     if (data.event === "reaction") {
@@ -266,7 +267,10 @@ const TP_EMOTES = {
     }
     location.reload();
   };
-  socket.onclose = () => setTimeout(() => location.reload(), 5000);
+  socket.onclose = () => {
+    tpShowConnectionBanner("⚠️ Connection lost — reconnecting…");
+    setTimeout(() => location.reload(), 5000);
+  };
 })();
 
 // Play a quick animation for Pack/Chaal/Show before the page navigates

@@ -149,6 +149,7 @@ const TP_EMOTES = {
 (() => {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
   const socket = new WebSocket(`${scheme}://${window.location.host}/ws/room/{{ room_code }}/`);
+  socket.onopen = () => tpHideConnectionBanner();
   socket.onmessage = (msg) => {
     const data = JSON.parse(msg.data);
     if (data.event === "reaction") {
@@ -158,8 +159,12 @@ const TP_EMOTES = {
     location.reload();
   };
   // Fallback in case the socket drops — retry via a plain reload rather
-  // than polling every few seconds.
-  socket.onclose = () => setTimeout(() => location.reload(), 5000);
+  // than polling every few seconds. Show a banner during the wait instead
+  // of silently doing nothing until the reload fires.
+  socket.onclose = () => {
+    tpShowConnectionBanner("⚠️ Connection lost — reconnecting…");
+    setTimeout(() => location.reload(), 5000);
+  };
 })();
 </script>
 

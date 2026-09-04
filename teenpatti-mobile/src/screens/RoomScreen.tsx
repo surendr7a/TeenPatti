@@ -6,6 +6,7 @@ import { listEmotes, sendReaction } from "../api/betting";
 import { inviteToRoom } from "../api/friends";
 import { addBot, getRoomState } from "../api/rooms";
 import type { Emote, RoomState } from "../api/types";
+import ConnectionBanner from "../components/ConnectionBanner";
 import EmotePicker from "../components/EmotePicker";
 import ReactionToast, { ReactionToastData } from "../components/ReactionToast";
 import type { RootStackParamList } from "../navigation/types";
@@ -55,7 +56,7 @@ export default function RoomScreen({ route, navigation }: Props) {
     refetch();
   }, [refetch, emotes]);
 
-  useRoomSocket(roomCode, handleSocketEvent);
+  const connectionStatus = useRoomSocket(roomCode, handleSocketEvent);
 
   const handleAddBot = async () => {
     setBusy(true);
@@ -91,6 +92,7 @@ export default function RoomScreen({ route, navigation }: Props) {
   return (
     <View style={styles.container}>
       <ReactionToast data={reaction} />
+      <ConnectionBanner status={connectionStatus} />
       <Text style={styles.title}>Room {roomCode}</Text>
       <Text style={styles.subtitle}>
         {state.waiting_for_more_players

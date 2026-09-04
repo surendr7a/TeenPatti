@@ -13,6 +13,7 @@ import {
 
 import { chaal, fold, getBettingState, listEmotes, raiseBet, seeCards, sendReaction, show } from "../api/betting";
 import type { BettingResponse, BettingState, Emote, Player } from "../api/types";
+import ConnectionBanner from "../components/ConnectionBanner";
 import EmotePicker from "../components/EmotePicker";
 import ReactionToast, { ReactionToastData } from "../components/ReactionToast";
 import type { RootStackParamList } from "../navigation/types";
@@ -91,7 +92,7 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
     refetch();
   }, [refetch, emotes]);
 
-  useRoomSocket(roomCode, handleSocketEvent);
+  const connectionStatus = useRoomSocket(roomCode, handleSocketEvent);
 
   const act = async (action: (code: string) => Promise<BettingResponse>) => {
     setBusy(true);
@@ -135,6 +136,7 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
   return (
     <View style={styles.container}>
       <ReactionToast data={reaction} />
+      <ConnectionBanner status={connectionStatus} />
       <Text style={styles.title}>Betting Round</Text>
       <Text style={styles.subtitle}>
         {state.is_my_turn ? "Your turn" : `Waiting on ${state.turn_player?.display_name ?? "a bot"}…`}

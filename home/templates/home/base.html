@@ -128,6 +128,23 @@
     @media (prefers-reduced-motion: reduce) {
       .floating-emote { animation: none !important; }
     }
+
+    /* -------- WebSocket connection banner (room.html / betting_round.html) -------- */
+    .connection-banner {
+      position: fixed;
+      top: 0.75rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9998;
+      background: rgba(239,68,68,0.15);
+      border: 1px solid rgba(239,68,68,0.35);
+      color: #fca5a5;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 0.4rem 0.9rem;
+      border-radius: 0.6rem;
+      backdrop-filter: blur(6px);
+    }
   </style>
 </head>
 
@@ -206,6 +223,22 @@
     el.style.top = rect.top + "px";
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 1600);
+  }
+
+  function tpShowConnectionBanner(text) {
+    let el = document.getElementById("tp-connection-banner");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "tp-connection-banner";
+      el.className = "connection-banner";
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+  }
+
+  function tpHideConnectionBanner() {
+    const el = document.getElementById("tp-connection-banner");
+    if (el) el.remove();
   }
 
   function tpSendReaction(roomCode, emoteId) {
