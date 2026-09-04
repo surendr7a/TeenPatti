@@ -59,6 +59,32 @@ export type FriendRequestItem = Friend & { id: number };
 
 export type Invite = Friend & { id: number; room_code: string };
 
+export type LeaderboardRow = {
+  user_id: number;
+  nickname: string;
+  avatar_emoji: string;
+  avatar_color: string;
+  total_score: number;
+  hands_played: number;
+  hands_won: number;
+};
+
+export type Achievement = {
+  slug: string;
+  name: string;
+  description: string;
+  icon: string;
+  unlocked: boolean;
+  unlocked_at: string | null;
+};
+
+export type DailyBonusResult = {
+  bonus: number;
+  streak_count: number;
+  already_claimed: boolean;
+  balance: number | null;
+};
+
 export type RoomState = {
   room_code: string;
   phase: Phase;

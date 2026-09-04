@@ -2,16 +2,18 @@
 pure-function tests in home/tests.py."""
 
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import GameRoom, Player
+from .models import GameRoom, Player, PlayerProfile
 from .views import _advance_turn
 
 
@@ -590,3 +592,114 @@ class SpectatorApiTests(GameApiTestCase):
         spectator_row.refresh_from_db()
         self.assertEqual(spectator_row.bet_amount, 0)
         self.assertEqual(spectator_row.total_score, 0)
+
+
+class ProgressionApiTests(GameApiTestCase):
+    def test_daily_bonus_first_claim_then_blocked_same_day(self):
+        user, client = self._auth_client("bonus_a")
+        PlayerProfile.objects.create(user=user, nickname="A", is_active=True)
+        room = GameRoom.objects.create(room_code="rbonus1")
+        Player.objects.create(room=room, user=user, balance=200, card=[])
+
+        resp = client.post("/api/daily-bonus/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["bonus"], 50)
+        self.assertEqual(resp.data["streak_count"], 1)
+        self.assertFalse(resp.data["already_claimed"])
+        self.assertEqual(resp.data["balance"], 250)
+
+        resp2 = client.post("/api/daily-bonus/")
+        self.assertEqual(resp2.data["bonus"], 0)
+        self.assertTrue(resp2.data["already_claimed"])
+        self.assertEqual(resp2.data["streak_count"], 1)
+        self.assertEqual(resp2.data["balance"], 250)
+
+    def test_daily_bonus_streak_continues_and_resets_after_a_gap(self):
+        user, client = self._auth_client("bonus_b")
+        profile = PlayerProfile.objects.create(user=user, nickname="B", is_active=True)
+        room = GameRoom.objects.create(room_code="rbonus2")
+        Player.objects.create(room=room, user=user, balance=200, card=[])
+
+        profile.last_claimed_at = timezone.localdate() - timedelta(days=1)
+        profile.streak_count = 3
+        profile.save(update_fields=["last_claimed_at", "streak_count"])
+
+        resp = client.post("/api/daily-bonus/")
+        self.assertEqual(resp.data["streak_count"], 4)
+        self.assertEqual(resp.data["bonus"], 80)  # 50 + 3*10
+
+        profile.refresh_from_db()
+        profile.last_claimed_at = timezone.localdate() - timedelta(days=3)
+        profile.save(update_fields=["last_claimed_at"])
+
+        resp2 = client.post("/api/daily-bonus/")
+        self.assertEqual(resp2.data["streak_count"], 1)
+        self.assertEqual(resp2.data["bonus"], 50)
+
+    def test_daily_bonus_without_active_profile_rejected(self):
+        _, client = self._auth_client("bonus_c")
+        resp = client.post("/api/daily-bonus/")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_host_achievement_unlocks_on_room_create(self):
+        _, client = self._auth_client("ach_host")
+        client.post("/api/rooms/create/")
+        rows = client.get("/api/achievements/").data
+        host = next(a for a in rows if a["slug"] == "host")
+        self.assertTrue(host["unlocked"])
+        first_win = next(a for a in rows if a["slug"] == "first_win")
+        self.assertFalse(first_win["unlocked"])
+
+    def test_win_unlocks_first_win_and_high_roller_and_updates_leaderboard(self):
+        alice, alice_client = self._auth_client("ach_winner")
+        resp = alice_client.post("/api/rooms/create/")
+        room_code = resp.data["room_code"]
+        alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+        alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+
+        room = GameRoom.objects.get(room_code=room_code)
+        players = list(Player.objects.filter(room=room, is_spectator=False).order_by('id'))
+        alice_row = next(p for p in players if p.user_id == alice.id)
+        bots = [p for p in players if p.is_bot]
+        self.assertEqual(len(bots), 2)
+
+        # Force a deterministic outcome (same technique as
+        # test_side_pot_settlement_stable_across_repeated_reveal): set
+        # contributions/fold state directly rather than relying on random
+        # cards, so alice is guaranteed to win a pot >= 100.
+        alice_row.bet_amount = 120
+        alice_row.save(update_fields=["bet_amount"])
+        for b in bots:
+            b.is_folded = True
+            b.bet_amount = 40
+            b.save(update_fields=["is_folded", "bet_amount"])
+
+        resp = alice_client.get(f"/api/rooms/{room_code}/reveal/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertGreaterEqual(resp.data["winner"]["balance"] - 200, 100)
+
+        rows = alice_client.get("/api/achievements/").data
+        first_win = next(a for a in rows if a["slug"] == "first_win")
+        high_roller = next(a for a in rows if a["slug"] == "high_roller")
+        self.assertTrue(first_win["unlocked"])
+        self.assertTrue(high_roller["unlocked"])
+
+        leaderboard = alice_client.get("/api/leaderboard/top/").data
+        alice_row_lb = next(r for r in leaderboard if r["user_id"] == alice.id)
+        self.assertEqual(alice_row_lb["hands_played"], 1)
+        self.assertEqual(alice_row_lb["hands_won"], 1)
+        self.assertGreater(alice_row_lb["total_score"], 0)
+
+    def test_accepting_friend_request_unlocks_social_butterfly_for_both(self):
+        alice, alice_client = self._auth_client("ach_social_a")
+        bob, bob_client = self._auth_client("ach_social_b")
+        bob_code = bob_client.get("/api/friends/code/").data["code"]
+        alice_client.post("/api/friends/add/", {"code": bob_code}, format="json")
+
+        request_id = bob_client.get("/api/friends/requests/").data[0]["id"]
+        bob_client.post(f"/api/friends/requests/respond/{request_id}/accept/")
+
+        for user_client in (alice_client, bob_client):
+            rows = user_client.get("/api/achievements/").data
+            social = next(a for a in rows if a["slug"] == "social_butterfly")
+            self.assertTrue(social["unlocked"])

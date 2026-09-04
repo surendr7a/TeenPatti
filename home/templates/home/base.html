@@ -165,6 +165,7 @@
         <span class="hidden sm:inline ml-2 mr-2 opacity-80">Hello, {{ request.user.username }}</span>
         <a href="{% url 'lobby' %}" class="btn btn-sm btn-secondary">Lobby</a>
         <a href="{% url 'friends' %}" class="btn btn-sm btn-secondary">👥 Friends</a>
+        <a href="{% url 'leaderboard' %}" class="btn btn-sm btn-secondary">🏆</a>
         <a href="{% url 'logout' %}?next=/" class="btn btn-sm btn-outline">Logout</a>
       {% else %}
         <a href="{% url 'social:begin' 'auth0' %}" class="btn btn-sm btn-primary">

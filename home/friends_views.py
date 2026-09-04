@@ -13,6 +13,7 @@ from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
+from .achievements import unlock as unlock_achievement
 from .avatars import avatar_for
 from .models import FriendCode, FriendRequest, GameRoom, PlayerProfile, RoomInvite
 
@@ -54,6 +55,17 @@ def pending_invites_for(user):
     return list(
         RoomInvite.objects.filter(to_user=user, consumed=False)
         .select_related("room", "from_user").order_by("-created_at"))
+
+
+def resolve_friend_request(fr, action):
+    """Apply accept/decline to a pending FriendRequest, unlocking the
+    social_butterfly achievement for both sides on an accept. Shared by
+    the web and API respond-to-request views."""
+    fr.status = FriendRequest.ACCEPTED if action == "accept" else FriendRequest.DECLINED
+    fr.save(update_fields=["status"])
+    if action == "accept":
+        unlock_achievement(fr.from_user, "social_butterfly")
+        unlock_achievement(fr.to_user, "social_butterfly")
 
 
 @login_required
@@ -99,8 +111,7 @@ def respond_to_friend_request(request, request_id, action):
         return HttpResponse(status=405)
     fr = get_object_or_404(
         FriendRequest, id=request_id, to_user=request.user, status=FriendRequest.PENDING)
-    fr.status = FriendRequest.ACCEPTED if action == "accept" else FriendRequest.DECLINED
-    fr.save(update_fields=["status"])
+    resolve_friend_request(fr, action)
     return redirect('friends')
 
 

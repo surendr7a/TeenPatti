@@ -41,6 +41,12 @@ class Player(models.Model):
     # turn order everywhere (see _active_players / _maybe_deal / room()).
     is_spectator = models.BooleanField(default=False)
 
+    # Lifetime counters, incremented once per hand at settlement (see
+    # _apply_settlement_stats) -- summed across all of a user's rooms for
+    # the leaderboard (home/leaderboard.py).
+    hands_played = models.IntegerField(default=0)
+    hands_won = models.IntegerField(default=0)
+
 class GameHistory(models.Model):
     room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
     # Player with the single largest payout (kept for backward compat with
@@ -59,6 +65,12 @@ class PlayerProfile(models.Model):
     cosmetics = models.JSONField(default=dict, blank=True)
 
     is_active = models.BooleanField(default=False)
+
+    # Daily login bonus streak (see home.views.add_coins / api_views.py's
+    # mirror) -- last_claimed_at is a date, not datetime: streak logic only
+    # cares which calendar day the claim happened on.
+    last_claimed_at = models.DateField(null=True, blank=True)
+    streak_count = models.IntegerField(default=0)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -112,3 +124,30 @@ class RoomInvite(models.Model):
 
     def __str__(self):
         return f"{self.from_user.username} invited {self.to_user.username} to {self.room.room_code}"
+
+
+class PlayerAchievement(models.Model):
+    """One unlocked achievement for a user. Definitions (name/description/
+    icon) live in home/achievements.py, keyed by `slug` -- same pattern as
+    avatars.py/emotes.py -- so unlocking a new achievement never needs a
+    migration."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="unlocked_achievements")
+    slug = models.CharField(max_length=40)
+    unlocked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("user", "slug")]
+
+    def __str__(self):
+        return f"{self.user.username}: {self.slug}"
+
+
+class DeviceToken(models.Model):
+    """An Expo push token registered by the mobile app (home/api_push.py),
+    used to notify a user it's their turn even when the app isn't open."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="device_tokens")
+    token = models.CharField(max_length=200, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.user.username}: {self.token}"

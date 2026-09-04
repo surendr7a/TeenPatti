@@ -27,7 +27,16 @@ from .api_game_views import (
     show_api,
     spectate_api,
 )
-from .api_views import avatars_api, emotes_api, me_api, profiles_api, set_active_profile_api
+from .api_views import (
+    achievements_api,
+    avatars_api,
+    daily_bonus_api,
+    emotes_api,
+    leaderboard_api,
+    me_api,
+    profiles_api,
+    set_active_profile_api,
+)
 
 urlpatterns = [
     # ---- Web / Game routes (keep these) ----
@@ -41,6 +50,7 @@ urlpatterns = [
     path('callback/', views.auth_callback, name='callback'),
     path('logout/', views.auth_logout, name='logout'),
     path('dashboard/', views.dashboard, name='dashboard'),
+    path('leaderboard/', views.leaderboard, name='leaderboard'),
     path('profile/', views.choose_avatar, name='choose_avatar'),
     path('add-bot/<str:room_code>/', views.add_bot, name='add_bot'),
     path('final_reveal/<str:room_code>/', views.final_reveal, name='final_reveal'),
@@ -71,6 +81,13 @@ urlpatterns = [
     path("emotes/", emotes_api, name="emotes_api"),
     path("profiles/", profiles_api),
     path("profiles/set-active/", set_active_profile_api),
+
+    # ---- Progression (JSON) ----
+    # leaderboard/ collides with the web view above (see the urls.py-is-
+    # mounted-twice note further down) -- api_ prefix keeps it distinct.
+    path("leaderboard/top/", leaderboard_api, name="api_leaderboard"),
+    path("achievements/", achievements_api, name="api_achievements"),
+    path("daily-bonus/", daily_bonus_api, name="api_daily_bonus"),
 
     # ---- Friends + room invites (JSON) ----
     # NOTE: home/urls.py is mounted at both /api/ and / (see FinalProject/

@@ -13,6 +13,7 @@ import {
 
 import { createProfile, listAvatars, setActiveProfile } from "../api/auth";
 import { acceptInvite, listInvites } from "../api/friends";
+import { claimDailyBonus } from "../api/progression";
 import { createRoom, joinRoom, spectateRoom } from "../api/rooms";
 import type { Avatar, Invite } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -111,6 +112,25 @@ export default function LobbyScreen({ navigation }: Props) {
     }
   }, [spectateCode, navigation]);
 
+  const handleClaimDailyBonus = useCallback(async () => {
+    setBusy(true);
+    try {
+      const result = await claimDailyBonus();
+      if (result.already_claimed) {
+        Alert.alert("Already claimed", "Come back tomorrow for your next bonus.");
+      } else {
+        Alert.alert(
+          "Daily bonus claimed!",
+          `+${result.bonus} coins · 🔥 ${result.streak_count} day streak`,
+        );
+      }
+    } catch (err) {
+      Alert.alert("Couldn't claim bonus", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   if (savingProfile) {
     return (
       <View style={styles.container}>
@@ -159,8 +179,17 @@ export default function LobbyScreen({ navigation }: Props) {
         {user?.active_profile?.nickname ? `Welcome, ${user.active_profile.nickname}` : "Lobby"}
       </Text>
 
-      <TouchableOpacity onPress={() => navigation.navigate("Friends")}>
-        <Text style={{ color: theme.textMuted, textAlign: "center" }}>👥 Friends</Text>
+      <View style={{ flexDirection: "row", justifyContent: "center", gap: 20 }}>
+        <TouchableOpacity onPress={() => navigation.navigate("Friends")}>
+          <Text style={{ color: theme.textMuted }}>👥 Friends</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation.navigate("Leaderboard")}>
+          <Text style={{ color: theme.textMuted }}>🏆 Leaderboard</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity style={styles.buttonSuccess} onPress={handleClaimDailyBonus} disabled={busy}>
+        <Text style={styles.buttonText}>🎁 Claim Daily Bonus</Text>
       </TouchableOpacity>
 
       {invites.length > 0 && (
@@ -265,6 +294,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     borderRadius: 12,
     justifyContent: "center",
+  },
+  buttonSuccess: {
+    backgroundColor: theme.green,
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: "center",
   },
   buttonDisabled: { opacity: 0.5 },
   buttonText: { color: theme.text, fontWeight: "700", fontSize: 16 },

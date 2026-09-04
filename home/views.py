@@ -10,10 +10,14 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from social_django.utils import psa
 
+from .achievements import achievements_for, unlock as unlock_achievement
 from .avatars import AVATAR_CHOICES, avatar_for
+from .daily_bonus import claim_daily_bonus
 from .emotes import EMOTE_CHOICES, EMOTE_IDS
+from .leaderboard import compute_leaderboard
 from .friends_views import accepted_friend_ids, friend_display, pending_invites_for
 from .game_logic import (
     bot_decision,
@@ -97,13 +101,21 @@ def dashboard(request):
 
 
 @login_required
+def leaderboard(request):
+    return render(request, "home/leaderboard.html", {
+        "rows": compute_leaderboard(),
+        "achievements": achievements_for(request.user),
+    })
+
+
+@login_required
 def add_coins(request):
-    # NOTE: demo/dev feature. For production, gate this behind a daily
-    # limit or remove it entirely — as-is it lets players mint coins.
-    player = Player.objects.filter(user=request.user).order_by('-id').first()
-    if player:
-        player.balance += 100
-        player.save(update_fields=["balance"])
+    """Claim today's daily login bonus (was an unconditional +100 dev
+    button; see home/daily_bonus.py for the streak logic)."""
+    profile = PlayerProfile.objects.filter(user=request.user, is_active=True).first()
+    if profile:
+        player = Player.objects.filter(user=request.user).order_by('-id').first()
+        claim_daily_bonus(profile, player)
     return redirect('lobby')
 
 
@@ -119,6 +131,8 @@ def lobby(request):
                 room = GameRoom.objects.create(
                     room_code=str(uuid.uuid4())[:8], game_started=False,
                     boot_amount=boot_amount, current_stake=boot_amount)
+                if request.user.is_authenticated:
+                    unlock_achievement(request.user, "host")
                 return redirect('start_game', room_code=room.room_code)
         elif 'join' in request.POST:
             code = request.POST.get("room_code", "").strip()
@@ -131,11 +145,15 @@ def lobby(request):
 
     current_profile = None
     invites = []
+    can_claim_daily_bonus = False
+    streak_count = 0
     if request.user.is_authenticated:
         current_profile = PlayerProfile.objects.filter(
             user=request.user, is_active=True).first()
         if current_profile:
             current_profile.avatar_emoji, _ = avatar_for(current_profile.avatar_model_id)
+            can_claim_daily_bonus = current_profile.last_claimed_at != timezone.localdate()
+            streak_count = current_profile.streak_count
         invites = [
             {"id": inv.id, "room_code": inv.room.room_code, **friend_display(inv.from_user)}
             for inv in pending_invites_for(request.user)
@@ -145,6 +163,8 @@ def lobby(request):
         "current_profile": current_profile,
         "boot_amount_error": boot_amount_error,
         "invites": invites,
+        "can_claim_daily_bonus": can_claim_daily_bonus,
+        "streak_count": streak_count,
     })
 
 
@@ -267,6 +287,19 @@ def room(request, room_code):
 def _active_players(room):
     return list(Player.objects.filter(
         room=room, is_folded=False, is_spectator=False).order_by('id'))
+
+
+def _apply_settlement_stats(player, payout):
+    """Update lifetime hands_played/hands_won + unlock achievements for one
+    player. Called once per player inside the settle-exactly-once lock in
+    final_reveal/reveal_api, so it runs exactly once per hand per player."""
+    player.hands_played += 1
+    if payout > 0:
+        player.hands_won += 1
+        if player.user_id:
+            unlock_achievement(player.user, "first_win")
+            if payout >= 100:
+                unlock_achievement(player.user, "high_roller")
 
 
 def _advance_turn(room):
@@ -656,8 +689,11 @@ def final_reveal(request, room_code):
                 # show an empty/wrong result even though the real payout
                 # already happened correctly.
                 for p in players:
-                    p.balance += payouts.get(p.id, 0)
-                    p.save(update_fields=["balance", "score", "total_score"])
+                    payout = payouts.get(p.id, 0)
+                    p.balance += payout
+                    _apply_settlement_stats(p, payout)
+                    p.save(update_fields=[
+                        "balance", "score", "total_score", "hands_played", "hands_won"])
 
                 room_locked.game_started = False
                 room_locked.current_stake = room_locked.boot_amount

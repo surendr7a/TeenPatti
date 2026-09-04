@@ -15,6 +15,7 @@ from .friends_views import (
     friend_display,
     get_or_create_friend_code,
     pending_invites_for,
+    resolve_friend_request,
 )
 from .models import FriendCode, FriendRequest, GameRoom, RoomInvite
 
@@ -60,8 +61,7 @@ def respond_to_friend_request_api(request, request_id, action):
         id=request_id, to_user=request.user, status=FriendRequest.PENDING).first()
     if not fr:
         return Response({"detail": "request not found"}, status=status.HTTP_404_NOT_FOUND)
-    fr.status = FriendRequest.ACCEPTED if action == "accept" else FriendRequest.DECLINED
-    fr.save(update_fields=["status"])
+    resolve_friend_request(fr, action)
     return Response({"ok": True})
 
 

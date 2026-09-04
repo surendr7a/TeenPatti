@@ -22,6 +22,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from .achievements import unlock as unlock_achievement
 from .emotes import EMOTE_IDS
 from .friends_views import accepted_friend_ids, friend_display
 from .game_logic import (
@@ -38,6 +39,7 @@ from .views import (
     MAX_PLAYERS,
     _active_players,
     _advance_turn,
+    _apply_settlement_stats,
     _attach_avatars,
     _latest_balance,
     _notify_room,
@@ -158,6 +160,7 @@ def create_room_api(request):
     room = GameRoom.objects.create(
         room_code=str(uuid.uuid4())[:8], game_started=False,
         boot_amount=boot_amount, current_stake=boot_amount)
+    unlock_achievement(request.user, "host")
     players, current_player = _start_game_side_effects(room, request.user)
     _maybe_deal(room, players)
     return Response(
@@ -494,8 +497,11 @@ def reveal_api(request, room_code):
                 # views.final_reveal for why (the next deal already resets
                 # them; doing it here too breaks repeat fetches of reveal).
                 for p in players:
-                    p.balance += payouts.get(p.id, 0)
-                    p.save(update_fields=["balance", "score", "total_score"])
+                    payout = payouts.get(p.id, 0)
+                    p.balance += payout
+                    _apply_settlement_stats(p, payout)
+                    p.save(update_fields=[
+                        "balance", "score", "total_score", "hands_played", "hands_won"])
 
                 room_locked.game_started = False
                 room_locked.current_stake = room_locked.boot_amount
