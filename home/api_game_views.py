@@ -54,13 +54,24 @@ def _ensure_player(room, user):
     there's space. Mirrors the auto-join-on-visit in views.room()."""
     players = Player.objects.filter(room=room)
     current_player = players.filter(user=user).first()
-    if not current_player and players.count() < MAX_PLAYERS:
+    if not current_player and players.filter(is_spectator=False).count() < MAX_PLAYERS:
         current_player = Player.objects.create(
             room=room, user=user, is_bot=False, card=[],
             balance=_latest_balance(user, exclude_room=room))
         _notify_room(room.room_code, "player_joined")
         players = Player.objects.filter(room=room)
     return players, current_player
+
+
+def _ensure_spectator(room, user):
+    """Create a spectator Player for `user` in `room` if they don't have a
+    Player row of any kind yet. Mirrors views.spectate."""
+    current_player = Player.objects.filter(room=room, user=user).first()
+    if not current_player:
+        current_player = Player.objects.create(
+            room=room, user=user, is_bot=False, is_spectator=True, card=[])
+        _notify_room(room.room_code, "player_joined")
+    return Player.objects.filter(room=room), current_player
 
 
 def _start_game_side_effects(room, user):
@@ -75,15 +86,16 @@ def _start_game_side_effects(room, user):
 def _maybe_deal(room, players):
     """If the room just filled up and hasn't started, deal a hand. Mirrors
     the transaction in views.room(). Returns True if it dealt this call."""
-    if room.game_started or players.count() < MAX_PLAYERS:
+    seated = players.filter(is_spectator=False)
+    if room.game_started or seated.count() < MAX_PLAYERS:
         return False
 
     dealt = False
     with transaction.atomic():
         room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
         if not room_locked.game_started:
-            hands = deal_cards(players.count())
-            ordered_players = list(players.order_by('id'))
+            ordered_players = list(seated.order_by('id'))
+            hands = deal_cards(len(ordered_players))
             for i, player in enumerate(ordered_players):
                 player.card = hands[i]
                 player.has_seen = False
@@ -115,6 +127,7 @@ def _room_phase(room):
 def _room_payload(room, current_player, user):
     players = _attach_avatars(
         list(Player.objects.filter(room=room).order_by('id')), user)
+    seated_count = sum(1 for p in players if not p.is_spectator)
     viewer_id = current_player.id if current_player else None
     already_in_room = {p.user_id for p in players if p.user_id}
     invitable_friends = [
@@ -126,8 +139,8 @@ def _room_payload(room, current_player, user):
         "room_code": room.room_code,
         "phase": _room_phase(room),
         "current_player_id": viewer_id,
-        "waiting_for_more_players": len(players) < MAX_PLAYERS,
-        "player_count": len(players),
+        "waiting_for_more_players": seated_count < MAX_PLAYERS,
+        "player_count": seated_count,
         "boot_amount": room.boot_amount,
         "players": PlayerSerializer(
             players, many=True, context={"viewer_player_id": viewer_id}).data,
@@ -175,11 +188,22 @@ def room_state_api(request, room_code):
 @api_view(["POST"])
 def add_bot_api(request, room_code):
     room = _get_room_or_404(room_code)
-    if Player.objects.filter(room=room).count() < MAX_PLAYERS:
+    if Player.objects.filter(room=room, is_spectator=False).count() < MAX_PLAYERS:
         Player.objects.create(room=room, is_bot=True, card=[])
         _notify_room(room_code, "player_joined")
     players, current_player = _ensure_player(room, request.user)
     _maybe_deal(room, players)
+    return Response(_room_payload(room, current_player, request.user))
+
+
+@api_view(["POST"])
+def spectate_api(request):
+    room_code = (request.data.get("room_code") or "").strip()
+    room = GameRoom.objects.filter(room_code=room_code).first()
+    if not room:
+        return Response({"detail": "Room not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    _, current_player = _ensure_spectator(room, request.user)
     return Response(_room_payload(room, current_player, request.user))
 
 
@@ -211,9 +235,9 @@ def reset_room_api(request, room_code):
 
 def _betting_payload(room, user):
     room.refresh_from_db()
-    players = Player.objects.filter(room=room).order_by('id')
-    current_player = players.filter(user=user).first()
-    if not current_player:
+    all_players = list(Player.objects.filter(room=room).order_by('id'))
+    viewer_row = next((p for p in all_players if p.user_id == user.id), None)
+    if not viewer_row:
         return None
 
     if not room.game_started:
@@ -224,30 +248,42 @@ def _betting_payload(room, user):
     if len(active) <= 1 or len(actionable) <= 1:
         return {"phase": "reveal", "room_code": room.room_code}
 
-    is_my_turn = (room.turn_player_id == current_player.id
-                  and not current_player.is_folded and not current_player.is_all_in)
-    my_required = required_amount(room.current_stake, current_player.has_seen)
-    can_show = is_my_turn and len(active) == 2
-    min_raise_to = room.current_stake * 2
-    can_raise = is_my_turn and current_player.balance > my_required
+    is_spectator = viewer_row.is_spectator
+    seated = [p for p in all_players if not p.is_spectator]
 
-    players_list = _attach_avatars(list(players), user)
-    viewer = next(p for p in players_list if p.id == current_player.id)
-    turn_player = next((p for p in players_list if p.id == room.turn_player_id), None)
-    opponents = [p for p in players_list if p.id != current_player.id]
-    ctx = {"viewer_player_id": current_player.id}
+    if is_spectator:
+        is_my_turn = False
+        my_required = 0
+        can_show = False
+        can_raise = False
+    else:
+        is_my_turn = (room.turn_player_id == viewer_row.id
+                      and not viewer_row.is_folded and not viewer_row.is_all_in)
+        my_required = required_amount(room.current_stake, viewer_row.has_seen)
+        can_show = is_my_turn and len(active) == 2
+        can_raise = is_my_turn and viewer_row.balance > my_required
+    min_raise_to = room.current_stake * 2
+
+    seated_display = _attach_avatars(seated, user)
+    ctx = {"viewer_player_id": None if is_spectator else viewer_row.id}
+    current_player = None if is_spectator else next(
+        p for p in seated_display if p.id == viewer_row.id)
+    turn_player = next((p for p in seated_display if p.id == room.turn_player_id), None)
+    opponents = seated_display if is_spectator else [
+        p for p in seated_display if p.id != viewer_row.id]
 
     return {
         "phase": "betting",
         "room_code": room.room_code,
         "current_stake": room.current_stake,
+        "is_spectator": is_spectator,
         "is_my_turn": is_my_turn,
         "my_required": my_required,
         "can_show": can_show,
         "min_raise_to": min_raise_to,
         "can_raise": can_raise,
-        "pot": sum(p.bet_amount for p in players_list),
-        "current_player": PlayerSerializer(viewer, context=ctx).data,
+        "pot": sum(p.bet_amount for p in seated_display),
+        "current_player": PlayerSerializer(current_player, context=ctx).data if current_player else None,
         "turn_player": PlayerSerializer(turn_player, context=ctx).data if turn_player else None,
         "opponents": PlayerSerializer(opponents, many=True, context=ctx).data,
     }
@@ -413,7 +449,7 @@ def show_api(request, room_code):
 @api_view(["GET"])
 def reveal_api(request, room_code):
     room = _get_room_or_404(room_code)
-    players = list(Player.objects.filter(room=room).order_by('id'))
+    players = list(Player.objects.filter(room=room, is_spectator=False).order_by('id'))
     players = _attach_avatars(players, request.user)
     folded_ids = [p.id for p in players if p.is_folded]
 

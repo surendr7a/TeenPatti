@@ -37,6 +37,10 @@ class Player(models.Model):
     is_folded = models.BooleanField(default=False)
     is_all_in = models.BooleanField(default=False)
 
+    # Watching without playing -- excluded from MAX_PLAYERS, dealing, and
+    # turn order everywhere (see _active_players / _maybe_deal / room()).
+    is_spectator = models.BooleanField(default=False)
+
 class GameHistory(models.Model):
     room = models.ForeignKey(GameRoom, on_delete=models.CASCADE)
     # Player with the single largest payout (kept for backward compat with

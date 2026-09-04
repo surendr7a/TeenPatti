@@ -37,6 +37,7 @@ export type Player = {
   has_seen: boolean;
   is_folded: boolean;
   is_all_in: boolean;
+  is_spectator: boolean;
   display_name: string;
   avatar_emoji: string;
   avatar_color: string;
@@ -78,13 +79,15 @@ export type BettingState = {
   phase: "betting";
   room_code: string;
   current_stake: number;
+  is_spectator: boolean;
   is_my_turn: boolean;
   my_required: number;
   can_show: boolean;
   min_raise_to: number;
   can_raise: boolean;
   pot: number;
-  current_player: Player;
+  // null when the viewer is spectating -- they have no seat of their own.
+  current_player: Player | null;
   turn_player: Player | null;
   opponents: Player[];
 };

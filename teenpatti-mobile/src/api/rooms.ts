@@ -15,6 +15,13 @@ export function joinRoom(roomCode: string) {
   });
 }
 
+export function spectateRoom(roomCode: string) {
+  return apiFetch<RoomState>("/rooms/spectate/", {
+    method: "POST",
+    body: { room_code: roomCode },
+  });
+}
+
 export function getRoomState(roomCode: string) {
   return apiFetch<RoomState>(`/rooms/${roomCode}/`);
 }

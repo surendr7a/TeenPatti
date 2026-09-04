@@ -25,6 +25,7 @@ from .api_game_views import (
     room_state_api,
     see_cards_api,
     show_api,
+    spectate_api,
 )
 from .api_views import avatars_api, emotes_api, me_api, profiles_api, set_active_profile_api
 
@@ -33,6 +34,7 @@ urlpatterns = [
     path('', views.home, name='home'),
     path('lobby/', views.lobby, name='lobby'),
     path('start/<str:room_code>/', views.start_game, name='start_game'),
+    path('spectate/<str:room_code>/', views.spectate, name='spectate'),
     path('room/<str:room_code>/', views.room, name='room'),
     path('reset/<str:room_code>/', views.reset_score, name='reset_score'),
     path('login/', views.auth_login, name='login'),
@@ -90,6 +92,7 @@ urlpatterns = [
     # ---- Mobile game API (JSON, mirrors the web routes above) ----
     path("rooms/create/", create_room_api, name="api_create_room"),
     path("rooms/join/", join_room_api, name="api_join_room"),
+    path("rooms/spectate/", spectate_api, name="api_spectate"),
     path("rooms/<str:room_code>/", room_state_api, name="api_room_state"),
     path("rooms/<str:room_code>/add-bot/", add_bot_api, name="api_add_bot"),
     path("rooms/<str:room_code>/reset/", reset_room_api, name="api_reset_room"),

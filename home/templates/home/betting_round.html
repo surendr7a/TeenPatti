@@ -143,6 +143,7 @@
     </div>
 
     <!-- My seat: normal document flow, pulled up to touch the table rim -->
+    {% if current_player %}
     <div class="my-seat" data-player-id="{{ current_player.id }}">
       <div class="avatar-ring {% if is_my_turn %}turn turn-glow{% endif %}"
            style="background: {{ current_player.avatar_color }}33; border-color: {{ current_player.avatar_color }};">
@@ -160,6 +161,7 @@
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
     <!-- Reactions -->
     <div class="flex flex-wrap items-center justify-center gap-2 mt-4" id="emote-picker">
@@ -173,7 +175,9 @@
 
     <!-- My actions -->
     <div class="max-w-md mx-auto text-center space-y-3 mt-6">
-      {% if current_player.is_folded %}
+      {% if not current_player %}
+        <p class="text-white/70">👁 You're spectating.</p>
+      {% elif current_player.is_folded %}
         <p class="text-white/60">You folded. Waiting for the round to end…</p>
       {% elif current_player.is_all_in %}
         <p class="text-purple-300">You're all-in. Waiting for the round to end…</p>

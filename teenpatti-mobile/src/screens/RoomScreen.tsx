@@ -85,6 +85,9 @@ export default function RoomScreen({ route, navigation }: Props) {
     );
   }
 
+  const seatedPlayers = state.players.filter((p) => !p.is_spectator);
+  const spectators = state.players.filter((p) => p.is_spectator);
+
   return (
     <View style={styles.container}>
       <ReactionToast data={reaction} />
@@ -96,7 +99,7 @@ export default function RoomScreen({ route, navigation }: Props) {
       </Text>
 
       <FlatList
-        data={state.players}
+        data={seatedPlayers}
         keyExtractor={(p) => String(p.id)}
         contentContainerStyle={{ gap: 10, marginVertical: 16 }}
         renderItem={({ item }) => (
@@ -107,6 +110,20 @@ export default function RoomScreen({ route, navigation }: Props) {
           </View>
         )}
       />
+
+      {spectators.length > 0 && (
+        <View style={{ gap: 6, marginBottom: 12 }}>
+          <Text style={{ color: theme.textMuted, fontSize: 12 }}>👁 Spectating</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {spectators.map((s) => (
+              <View key={s.id} style={styles.spectatorChip}>
+                <Text>{s.avatar_emoji}</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{s.display_name}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
 
       <EmotePicker emotes={emotes} onSend={(emoteId) => sendReaction(roomCode, emoteId)} />
 
@@ -160,6 +177,17 @@ const styles = StyleSheet.create({
   },
   playerName: { color: theme.text, fontWeight: "600", flex: 1 },
   playerBalance: { color: theme.amber, fontWeight: "600" },
+  spectatorChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.cardBorder,
+    borderRadius: 999,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
   button: { backgroundColor: theme.accent, paddingVertical: 14, borderRadius: 16, alignItems: "center" },
   buttonSecondary: {
     backgroundColor: theme.card,

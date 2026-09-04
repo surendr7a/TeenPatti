@@ -514,3 +514,79 @@ class FriendsApiTests(GameApiTestCase):
         resp = alice_client.post(
             f"/api/rooms/{room_code}/invite/", {"to_user_id": bob.id}, format="json")
         self.assertEqual(resp.status_code, 403)
+
+
+class SpectatorApiTests(GameApiTestCase):
+    def test_spectator_joining_mid_wait_does_not_trigger_a_deal(self):
+        alice, alice_client = self._auth_client("spec_alice")
+        watcher, watcher_client = self._auth_client("spec_watcher")
+        room_code = alice_client.post("/api/rooms/create/").data["room_code"]
+
+        resp = watcher_client.post("/api/rooms/spectate/", {"room_code": room_code}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["phase"], "waiting")
+        self.assertTrue(resp.data["waiting_for_more_players"])
+        # The spectator doesn't count toward the 3-seat cap.
+        self.assertEqual(resp.data["player_count"], 1)
+
+        spectator_row = Player.objects.get(room__room_code=room_code, user=watcher)
+        self.assertTrue(spectator_row.is_spectator)
+        self.assertEqual(spectator_row.card, [])
+
+        room = GameRoom.objects.get(room_code=room_code)
+        self.assertFalse(room.game_started)
+
+    def test_spectator_never_dealt_cards_or_made_turn_player_through_a_full_hand(self):
+        alice, alice_client = self._auth_client("spec_a")
+        bob, bob_client = self._auth_client("spec_b")
+        watcher, watcher_client = self._auth_client("spec_c")
+
+        room_code = alice_client.post("/api/rooms/create/").data["room_code"]
+        watcher_client.post("/api/rooms/spectate/", {"room_code": room_code}, format="json")
+        bob_client.post("/api/rooms/join/", {"room_code": room_code}, format="json")
+
+        # Filling the room with a bot deals the hand -- a spectator present
+        # the whole time must not have been counted toward the 3 seats or
+        # dealt into the hand.
+        resp = alice_client.post(f"/api/rooms/{room_code}/add-bot/")
+        self.assertEqual(resp.data["phase"], "betting")
+        self.assertEqual(resp.data["player_count"], 3)
+
+        spectator_row = Player.objects.get(room__room_code=room_code, user=watcher)
+        self.assertEqual(spectator_row.card, [])
+        self.assertFalse(spectator_row.is_all_in)
+
+        watcher_view = watcher_client.get(f"/api/rooms/{room_code}/betting/")
+        self.assertEqual(watcher_view.status_code, 200, watcher_view.data)
+        self.assertEqual(watcher_view.data["phase"], "betting")
+        self.assertTrue(watcher_view.data["is_spectator"])
+        self.assertFalse(watcher_view.data["is_my_turn"])
+        self.assertIsNone(watcher_view.data["current_player"])
+        # The spectator sees every seated player as an "opponent" -- all 3.
+        self.assertEqual(len(watcher_view.data["opponents"]), 3)
+
+        room = GameRoom.objects.get(room_code=room_code)
+        self.assertNotEqual(room.turn_player_id, spectator_row.id)
+
+        for _ in range(60):
+            room = GameRoom.objects.get(room_code=room_code)
+            if not room.game_started:
+                break
+            self.assertNotEqual(room.turn_player_id, spectator_row.id)
+            state = alice_client.get(f"/api/rooms/{room_code}/betting/").data
+            if state["phase"] == "reveal":
+                alice_client.get(f"/api/rooms/{room_code}/reveal/")
+                break
+            if state["is_my_turn"]:
+                alice_client.post(f"/api/rooms/{room_code}/fold/")
+            else:
+                bstate = bob_client.get(f"/api/rooms/{room_code}/betting/").data
+                if bstate.get("is_my_turn"):
+                    bob_client.post(f"/api/rooms/{room_code}/fold/")
+
+        alice_client.get(f"/api/rooms/{room_code}/reveal/")
+
+        # The spectator never contributed to the pot or was scored.
+        spectator_row.refresh_from_db()
+        self.assertEqual(spectator_row.bet_amount, 0)
+        self.assertEqual(spectator_row.total_score, 0)

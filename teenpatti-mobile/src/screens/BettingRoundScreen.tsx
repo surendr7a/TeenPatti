@@ -78,7 +78,7 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
   const handleSocketEvent = useCallback((payload: RoomSocketEvent) => {
     if (payload.event === "reaction") {
       const s = stateRef.current;
-      const allPlayers = s ? [s.current_player, ...s.opponents] : [];
+      const allPlayers = s ? [...(s.current_player ? [s.current_player] : []), ...s.opponents] : [];
       const player = allPlayers.find((p) => p.id === payload.player_id);
       const emote = emotes.find((e) => e.id === payload.emote_id);
       setReaction({
@@ -171,15 +171,19 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
         <Text style={styles.potValue}>{state.pot}</Text>
       </View>
 
-      <View style={styles.mySeat}>
-        <Text style={styles.playerName}>{me.display_name} (You) · 💰 {me.balance}</Text>
-        <CardRow player={me} big />
-      </View>
+      {me && (
+        <View style={styles.mySeat}>
+          <Text style={styles.playerName}>{me.display_name} (You) · 💰 {me.balance}</Text>
+          <CardRow player={me} big />
+        </View>
+      )}
 
       <EmotePicker emotes={emotes} onSend={(emoteId) => sendReaction(roomCode, emoteId)} />
 
       <View style={styles.actions}>
-        {me.is_folded ? (
+        {!me ? (
+          <Text style={styles.waitingText}>👁 You're spectating.</Text>
+        ) : me.is_folded ? (
           <Text style={styles.waitingText}>You folded. Waiting for the round to end…</Text>
         ) : me.is_all_in ? (
           <Text style={[styles.waitingText, { color: "#c084fc" }]}>

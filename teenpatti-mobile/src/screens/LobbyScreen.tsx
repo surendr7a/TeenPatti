@@ -13,7 +13,7 @@ import {
 
 import { createProfile, listAvatars, setActiveProfile } from "../api/auth";
 import { acceptInvite, listInvites } from "../api/friends";
-import { createRoom, joinRoom } from "../api/rooms";
+import { createRoom, joinRoom, spectateRoom } from "../api/rooms";
 import type { Avatar, Invite } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import type { RootStackParamList } from "../navigation/types";
@@ -27,6 +27,7 @@ export default function LobbyScreen({ navigation }: Props) {
   const [nickname, setNickname] = useState("");
   const [selectedAvatar, setSelectedAvatar] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState("");
+  const [spectateCode, setSpectateCode] = useState("");
   const [bootAmount, setBootAmount] = useState("20");
   const [busy, setBusy] = useState(false);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -96,6 +97,19 @@ export default function LobbyScreen({ navigation }: Props) {
       setBusy(false);
     }
   }, [joinCode, navigation]);
+
+  const handleSpectate = useCallback(async () => {
+    if (!spectateCode.trim()) return;
+    setBusy(true);
+    try {
+      const room = await spectateRoom(spectateCode.trim());
+      navigation.navigate("Room", { roomCode: room.room_code });
+    } catch (err) {
+      Alert.alert("Couldn't spectate room", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [spectateCode, navigation]);
 
   if (savingProfile) {
     return (
@@ -193,6 +207,20 @@ export default function LobbyScreen({ navigation }: Props) {
         />
         <TouchableOpacity style={styles.buttonSecondary} onPress={handleJoin} disabled={busy}>
           <Text style={styles.buttonText}>Join</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.joinRow}>
+        <TextInput
+          style={[styles.input, { flex: 1 }]}
+          placeholder="Room code"
+          placeholderTextColor={theme.textMuted}
+          value={spectateCode}
+          onChangeText={setSpectateCode}
+          autoCapitalize="none"
+        />
+        <TouchableOpacity style={styles.buttonSecondary} onPress={handleSpectate} disabled={busy}>
+          <Text style={styles.buttonText}>👁 Spectate</Text>
         </TouchableOpacity>
       </View>
 

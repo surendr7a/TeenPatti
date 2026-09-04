@@ -124,6 +124,10 @@ def lobby(request):
             code = request.POST.get("room_code", "").strip()
             if code and GameRoom.objects.filter(room_code=code).exists():
                 return redirect('start_game', room_code=code)
+        elif 'spectate' in request.POST:
+            code = request.POST.get("spectate_room_code", "").strip()
+            if code and GameRoom.objects.filter(room_code=code).exists():
+                return redirect('spectate', room_code=code)
 
     current_profile = None
     invites = []
@@ -177,13 +181,24 @@ def start_game(request, room_code):
 
 
 @login_required
+def spectate(request, room_code):
+    room = get_object_or_404(GameRoom, room_code=room_code)
+    if not Player.objects.filter(room=room, user=request.user).exists():
+        Player.objects.create(
+            room=room, user=request.user, is_bot=False, is_spectator=True, card=[])
+        _notify_room(room.room_code, "player_joined")
+    return redirect('room', room_code=room.room_code)
+
+
+@login_required
 def room(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
     players = Player.objects.filter(room=room)
 
     current_player = players.filter(user=request.user).first()
 
-    if not current_player and players.count() < MAX_PLAYERS:
+    seated = players.filter(is_spectator=False)
+    if not current_player and seated.count() < MAX_PLAYERS:
         current_player = Player.objects.create(
             room=room,
             user=request.user,
@@ -192,9 +207,10 @@ def room(request, room_code):
             balance=_latest_balance(request.user, exclude_room=room),
         )
         players = Player.objects.filter(room=room)
+        seated = players.filter(is_spectator=False)
         _notify_room(room.room_code, "player_joined")
 
-    waiting_for_more_players = players.count() < MAX_PLAYERS
+    waiting_for_more_players = seated.count() < MAX_PLAYERS
 
     if room.game_started:
         return redirect('betting_round', room_code=room.room_code)
@@ -204,8 +220,8 @@ def room(request, room_code):
         with transaction.atomic():
             room_locked = GameRoom.objects.select_for_update().get(pk=room.pk)
             if not room_locked.game_started:
-                hands = deal_cards(players.count())
-                ordered_players = list(players.order_by('id'))
+                ordered_players = list(seated.order_by('id'))
+                hands = deal_cards(len(ordered_players))
                 for i, player in enumerate(ordered_players):
                     player.card = hands[i]
                     player.has_seen = False
@@ -232,21 +248,25 @@ def room(request, room_code):
         if u.id not in already_in_room
     ]
 
-    players = _attach_avatars(list(players), request.user)
+    seated_display = _attach_avatars(list(seated), request.user)
+    spectators_display = _attach_avatars(
+        list(players.filter(is_spectator=True)), request.user)
 
     return render(request, "home/room.html", {
         "room_code": room.room_code,
-        "players": players,
+        "players": seated_display,
+        "spectators": spectators_display,
         "current_player": current_player,
         "waiting_for_more_players": waiting_for_more_players,
-        "player_count": len(players),
+        "player_count": len(seated_display),
         "emotes": EMOTE_CHOICES,
         "invitable_friends": invitable_friends,
     })
 
 
 def _active_players(room):
-    return list(Player.objects.filter(room=room, is_folded=False).order_by('id'))
+    return list(Player.objects.filter(
+        room=room, is_folded=False, is_spectator=False).order_by('id'))
 
 
 def _advance_turn(room):
@@ -255,16 +275,19 @@ def _advance_turn(room):
     may still need a showdown against all-in players) or nobody remains
     who can take another action (everyone left is folded or all-in)."""
     ordered_ids = list(
-        Player.objects.filter(room=room).order_by('id').values_list('id', flat=True))
+        Player.objects.filter(room=room, is_spectator=False)
+        .order_by('id').values_list('id', flat=True))
     folded_ids = set(
-        Player.objects.filter(room=room, is_folded=True).values_list('id', flat=True))
+        Player.objects.filter(room=room, is_folded=True, is_spectator=False)
+        .values_list('id', flat=True))
 
     active_count = len(ordered_ids) - len(folded_ids)
     if active_count <= 1:
         return True
 
     all_in_ids = set(
-        Player.objects.filter(room=room, is_all_in=True).values_list('id', flat=True))
+        Player.objects.filter(room=room, is_all_in=True, is_spectator=False)
+        .values_list('id', flat=True))
     actionable_skip = folded_ids | all_in_ids
     actionable_count = len(ordered_ids) - len(actionable_skip)
     if actionable_count <= 1:
@@ -312,10 +335,10 @@ def _run_bot_turns(room_code):
 @login_required
 def betting_round(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
-    players = Player.objects.filter(room=room).order_by('id')
-    current_player = players.filter(user=request.user).first()
+    all_players = Player.objects.filter(room=room).order_by('id')
+    viewer_row = all_players.filter(user=request.user).first()
 
-    if not current_player:
+    if not viewer_row:
         return redirect('lobby')
 
     if not room.game_started:
@@ -332,22 +355,33 @@ def betting_round(request, room_code):
         # that will never act again.
         return redirect('final_reveal', room_code=room_code)
 
-    is_my_turn = (room.turn_player_id == current_player.id
-                  and not current_player.is_folded and not current_player.is_all_in)
-    my_required = required_amount(room.current_stake, current_player.has_seen)
-    can_show = is_my_turn and len(active) == 2
-    min_raise_to = room.current_stake * 2
-    can_raise = is_my_turn and current_player.balance > my_required
+    is_spectator = viewer_row.is_spectator
+    seated = [p for p in all_players if not p.is_spectator]
 
-    players = _attach_avatars(list(players), request.user)
-    current_player = next(p for p in players if p.id == current_player.id)
-    turn_player = next((p for p in players if p.id == room.turn_player_id), None)
-    opponents = [p for p in players if p.id != current_player.id]
+    if is_spectator:
+        is_my_turn = False
+        my_required = 0
+        can_show = False
+        can_raise = False
+    else:
+        is_my_turn = (room.turn_player_id == viewer_row.id
+                      and not viewer_row.is_folded and not viewer_row.is_all_in)
+        my_required = required_amount(room.current_stake, viewer_row.has_seen)
+        can_show = is_my_turn and len(active) == 2
+        can_raise = is_my_turn and viewer_row.balance > my_required
+    min_raise_to = room.current_stake * 2
+
+    seated_display = _attach_avatars(seated, request.user)
+    current_player = None if is_spectator else next(
+        p for p in seated_display if p.id == viewer_row.id)
+    turn_player = next((p for p in seated_display if p.id == room.turn_player_id), None)
+    opponents = seated_display if is_spectator else [
+        p for p in seated_display if p.id != viewer_row.id]
 
     return render(request, "home/betting_round.html", {
         "room_code": room.room_code,
         "room": room,
-        "players": players,
+        "is_spectator": is_spectator,
         "opponents": opponents,
         "current_player": current_player,
         "turn_player": turn_player,
@@ -356,7 +390,7 @@ def betting_round(request, room_code):
         "can_show": can_show,
         "min_raise_to": min_raise_to,
         "can_raise": can_raise,
-        "pot": sum(p.bet_amount for p in players),
+        "pot": sum(p.bet_amount for p in seated_display),
         "emotes": EMOTE_CHOICES,
     })
 
@@ -556,7 +590,7 @@ def reset_score(request, room_code):
 def add_bot(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
 
-    if Player.objects.filter(room=room).count() < MAX_PLAYERS:
+    if Player.objects.filter(room=room, is_spectator=False).count() < MAX_PLAYERS:
         Player.objects.create(room=room, is_bot=True, card=[])
         _notify_room(room_code, "player_joined")
 
@@ -566,7 +600,7 @@ def add_bot(request, room_code):
 @login_required
 def final_reveal(request, room_code):
     room = get_object_or_404(GameRoom, room_code=room_code)
-    players = list(Player.objects.filter(room=room).order_by('id'))
+    players = list(Player.objects.filter(room=room, is_spectator=False).order_by('id'))
     players = _attach_avatars(players, request.user)
     folded_ids = {p.id for p in players if p.is_folded}
 

@@ -32,6 +32,7 @@ class PlayerSerializer(serializers.Serializer):
     has_seen = serializers.BooleanField()
     is_folded = serializers.BooleanField()
     is_all_in = serializers.BooleanField()
+    is_spectator = serializers.BooleanField()
     display_name = serializers.CharField()
     avatar_emoji = serializers.CharField()
     avatar_color = serializers.CharField()
