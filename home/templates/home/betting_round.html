@@ -184,9 +184,12 @@
       {% elif is_my_turn %}
         <p class="text-white/70 text-sm">
           {% if current_player.has_seen %}
-            You've seen your cards. Chaal costs {{ my_required }}.
+            You've seen your cards. Chaal calls the current stake for {{ my_required }}.
           {% else %}
-            Playing blind. Chaal costs {{ my_required }} — seeing your cards doubles the cost.
+            Playing blind. Chaal calls the current stake for {{ my_required }} — seeing your cards doubles the cost.
+          {% endif %}
+          {% if can_raise %}
+            Want to bet more? Use <strong>Raise</strong> below instead of Chaal.
           {% endif %}
         </p>
         <div class="flex flex-wrap items-center justify-center gap-3">
@@ -201,7 +204,7 @@
           <form method="post" action="{% url 'chaal' room_code=room_code %}">
             {% csrf_token %}
             <button type="submit" data-sfx="chip" class="px-5 py-3 rounded-2xl font-bold text-white bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-90 shadow-lg">
-              ✅ CHAAL {{ my_required }}
+              ✅ CHAAL (call {{ my_required }})
             </button>
           </form>
           <form method="post" action="{% url 'fold' room_code=room_code %}">

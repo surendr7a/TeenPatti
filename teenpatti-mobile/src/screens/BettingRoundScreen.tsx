@@ -201,13 +201,19 @@ export default function BettingRoundScreen({ route, navigation }: Props) {
             )}
             {state.is_my_turn ? (
               <>
+                <Text style={styles.hintText}>
+                  {me.has_seen
+                    ? `Chaal calls the current stake for ${state.my_required}.`
+                    : `Playing blind. Chaal calls the current stake for ${state.my_required} — seeing your cards doubles the cost.`}
+                  {state.can_raise ? " Want to bet more? Use Raise below instead of Chaal." : ""}
+                </Text>
                 <View style={styles.actionRow}>
                   <TouchableOpacity
                     style={styles.buttonChaal}
                     onPress={() => { hapticChip(); act(chaal); }}
                     disabled={busy}
                   >
-                    <Text style={styles.buttonText}>✅ Chaal {state.my_required}</Text>
+                    <Text style={styles.buttonText}>✅ Chaal (call {state.my_required})</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.buttonFold}
@@ -291,6 +297,7 @@ const styles = StyleSheet.create({
   actions: { marginTop: 20, alignItems: "center", gap: 12 },
   actionRow: { flexDirection: "row", gap: 10, flexWrap: "wrap", justifyContent: "center" },
   waitingText: { color: theme.textMuted },
+  hintText: { color: theme.textMuted, fontSize: 12, textAlign: "center", marginBottom: 4 },
   buttonSee: { backgroundColor: "#0ea5e9", paddingVertical: 12, paddingHorizontal: 20, borderRadius: 14 },
   buttonChaal: { backgroundColor: theme.green, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
   buttonFold: { backgroundColor: theme.red, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 14 },
