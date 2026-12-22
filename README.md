@@ -6,8 +6,18 @@ and side pots, AI bots, a social layer (friends, invites, spectators,
 leaderboard, achievements), and a companion React Native mobile app backed by
 a JWT-secured REST API — all sharing one game engine.
 
-<!-- TODO: add a screenshot or GIF here — this is the first thing visitors see
-![Gameplay](docs/screenshot.png) -->
+<p align="center">
+  <img src="docs/screenshots/table.jpg" alt="A three-player betting round: the table, the pot, your cards and the bet buttons" width="720">
+</p>
+
+<details>
+<summary><b>Leaderboard and achievements</b></summary>
+<p align="center">
+  <img src="docs/screenshots/leaderboard.png" alt="Leaderboard with hands won, and unlocked achievements" width="720">
+</p>
+</details>
+
+<sub>Screenshots use sample players.</sub>
 
 [![Tests](https://img.shields.io/badge/tests-91%20passing-brightgreen)](#running-tests)
 [![Python](https://img.shields.io/badge/python-3.11-blue)](#tech-stack)
